@@ -682,7 +682,7 @@ function showRadio() {
   const list = STATIONS.filter((q) => q.region === dial.region);
   if ($('presets').dataset.region !== dial.region) {
     $('presets').dataset.region = dial.region;
-    $('presets').innerHTML = list.map((q) => `<button type="button" data-fm="${q.fm}"><strong>${q.fm.toFixed(2)}</strong> ${q.name}</button>`).join('');
+    $('presets').innerHTML = list.map((q) => `<button type="button" data-fm="${q.fm}"><strong>${q.fm.toFixed(2)}</strong> ${q.name}${q.url ? ' <small>live</small>' : ''}</button>`).join('');
     $('marks').innerHTML = Array.from({ length: Math.floor((high - low) / 4) + 1 }, (_, i) => Math.ceil(low) + i * 4).map((n) => `<b style="left:${at(n)}%">${n}</b>`).join('') + list.map((q) => `<i style="left:${at(q.fm)}%"></i>`).join('');
   }
 }

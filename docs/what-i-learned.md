@@ -34,7 +34,8 @@ A frame is one picture. At 60 pictures a second you have 16.7 ms to draw each on
 
 - This time there was a target first: 1.2 million. The first version drew 2.2 million. Counting per object showed why: tiny pebbles with 400 triangles a clump, and grass behind your back. Fixing those two got most of it back, but three places still go over 1.2 million. Light graphics came out lighter than before.
 - **The same game can be ten times slower on the same laptop.** Your laptop has two graphics chips. Last round was measured on the strong one (RTX 4060): 5.5 ms a frame. This round the browser used the small Intel one, and full graphics took 55 to 80 ms, about 12 to 18 pictures a second. Last round's version was just as slow there, so the new features were not the cause. Light graphics took 6 to 11 ms, which is smooth. The game switches to light by itself when it is slow, and now decides twice as fast.
-- **Try an outside service before you count on it.** Of 39 live radio streams tried, 33 played in the browser. Some were gone, and some use a format browsers cannot play. So the game always has its own music ready.
+- **Try an outside service before you count on it.** Of 39 live radio streams tried, 33 played in the browser. Some were gone, and some use a format browsers cannot play. So each live station has a backup address, and the game always has its own music ready.
+- **Fewer things that all work beat many that half work.** The radio went from seven cities to four, and the time went into making every live station play.
 - **Drawing fish from numbers made the file smaller.** Thirty species built by code replaced the downloaded fish models, and the file went from 3.3 to 2.9 MB.
 - Phones start in light graphics. **That it runs well on a phone is still a guess.** Only a real phone can show it.
 

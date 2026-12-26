@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Cooking, DISHES, effects, FINE, FISH, Fishing, lengthOf, outlook, pickFish, SKIES, type FishEvent } from './rules';
 import { parseSave } from './save';
-import { safeStream } from './live';
+import { addresses, safeStream } from './live';
 import { band, REGIONS, seek, STATIONS, tuned } from './stations';
 import { Drive, TRIP } from './drive';
 import { PLACES, VAN } from './places';
@@ -224,7 +224,8 @@ test('each city has its own dial, and a radio saved before there were cities sti
   assert.equal(at('Jakarta', 99.9), 'Z Radio');
   assert.equal(at('Yogyakarta', 99.9), 'Swadesi Adhiloka FM');
   assert.deepEqual(parseSave('{"radio":{"on":true,"region":"Indonesia","fm":102.2,"volume":0.5}}').radio, { on: true, region: 'Jakarta', fm: 102.2, volume: 0.5, live: true });
-  assert.equal(parseSave('{"radio":{"region":"Scotland"}}').radio.region, 'Glasgow');
+  assert.equal(parseSave('{"radio":{"region":"Japan"}}').radio.region, 'Tokyo');
+  assert.equal(parseSave('{"radio":{"region":"Oslo","fm":99.3}}').radio.region, 'Jakarta');
 });
 
 test('only secure addresses from the radio directory are played', () => {
@@ -234,5 +235,9 @@ test('only secure addresses from the radio directory are played', () => {
   const ids = STATIONS.flatMap((s) => s.live ?? []);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every((id) => /^[0-9a-f-]{36}$/.test(id)));
-  for (const region of REGIONS) assert.ok(STATIONS.some((s) => s.region === region && s.live), region);
+  for (const region of REGIONS) assert.ok(STATIONS.some((s) => s.region === region && s.url), region);
+  for (const s of STATIONS) { if (s.live) assert.ok(s.url, s.name); if (s.url) assert.equal(safeStream(s), s.url); }
+  assert.deepEqual(addresses('https://a/', 'https://b/').map((q) => q.url + q.mixed), ['https://a/true', 'https://a/false', 'https://b/true', 'https://b/false']);
+  assert.equal(addresses('https://a/', 'https://a/').length, 2);
+  assert.equal(addresses(null, undefined).length, 0);
 });

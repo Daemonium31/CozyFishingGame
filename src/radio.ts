@@ -8,7 +8,6 @@ const VOICES: Record<Voice, { wave: OscillatorType; parts: [number, number][]; a
   gong: { wave: 'sine', parts: [[1, 1], [1.52, 0.5], [2.31, 0.3], [3.9, 0.1]], attack: 0.006, ring: 0.9, cut: 4200 },
   keys: { wave: 'sine', parts: [[1, 1], [2, 0.32], [4, 0.1]], attack: 0.008, ring: 1.1, cut: 3800 },
   flute: { wave: 'sine', parts: [[1, 1], [2, 0.18]], attack: 0.06, ring: 1, cut: 4000, held: true, wobble: 5 },
-  pipes: { wave: 'sawtooth', parts: [[1, 0.5], [1.004, 0.4]], attack: 0.03, ring: 1, cut: 2100, held: true },
   synth: { wave: 'square', parts: [[1, 0.42], [1.005, 0.3]], attack: 0.012, ring: 0.8, cut: 1900, held: true },
   guitar: { wave: 'triangle', parts: [[1, 1], [2, 0.4], [3, 0.2]], attack: 0.005, ring: 0.75, cut: 2400 },
   twang: { wave: 'sawtooth', parts: [[1, 0.6], [2, 0.15]], attack: 0.004, ring: 0.7, cut: 2600, wobble: 7 },
@@ -110,11 +109,10 @@ export function createRadio(ctx: AudioContext, out: AudioNode, noise: AudioBuffe
         const into = (t / SONG + STATIONS.indexOf(s) * 0.37) % 1;
         if (into > 0.975) continue;
         const key = 1 + [0, 2, -1][song] * 0.0595;
-        for (const n of tune(s, song)[bar % 16]) if (n.at === i && into > 0.07) voice(style.lead, pitch(n.degree, 2) * key, t, n.len * tick * 0.95, style.lead === 'pipes' || style.lead === 'synth' ? 0.085 : 0.15);
+        for (const n of tune(s, song)[bar % 16]) if (n.at === i && into > 0.07) voice(style.lead, pitch(n.degree, 2) * key, t, n.len * tick * 0.95, style.lead === 'synth' ? 0.085 : 0.15);
         if (style.strum.includes(i)) for (const k of [0, 2, 4]) voice(style.comp, pitch(chord + k) * key, t + k * 0.006, tick * 3, 0.05);
         if (style.bass.includes(i)) voice('keys', pitch(chord + (i % 8 === 0 || style.bass.length < 4 ? 0 : 4), 0.5) * key, t, tick * 3, 0.17);
         if (i === 0 && style.pad) for (const k of [0, 2, 4]) voice('flute', pitch(chord + k) * key, t, tick * 15.5, 0.022);
-        if (i === 0 && style.drone) for (const k of [0, 4]) voice('pipes', pitch(k, 0.5) * key, t, tick * 16, 0.035);
         const wood = !style.snare;
         if (style.kick?.includes(i)) thump(t, wood);
         if (style.snare?.includes(i)) hit(1700, 'bandpass', t, 0.13, 0.13);

@@ -63,6 +63,6 @@ Weather is now in scope.
 
 - **Weather:** sunny, cloudy, rain, storm, fog or snow, with strength and wind, or changing by itself. It changes how soon fish bite, how hard they pull, cooking, walking, grip on the road and which fish come. A storm puts the campfire out; it can be lit again. Nothing you have is ever lost.
 - **Road trips:** travelling abroad is a 900 m drive, about a minute, through a tunnel into the other country. You cannot crash or get stuck, and the drive can be skipped.
-- **Radio:** seven cities (Jakarta, Yogyakarta, New York, Tokyo, Oslo, Manila, Glasgow), each with its own dial of real stations. The real broadcast plays where the station has a working stream and the page may go online; otherwise the game plays its own music and says why. Live sound can be switched off. Only secure addresses are played.
+- **Radio:** three countries: Indonesia (Jakarta, Yogyakarta), America (New York) and Japan (Tokyo), each city with its own dial of real stations. 22 of the 32 play their real broadcast. Each live station has a directory entry, a backup address or both; dropped streams are called again. Where live radio cannot play, the game plays its own music and says why. Only secure addresses are played.
 - **Fish:** 30 real species, five per water, drawn by code from their real outlines, fins and markings, with Latin names, real sizes and your longest catch. Six come only in certain weather.
 - **Fire:** layered flames, glowing coals, sparks and smoke.

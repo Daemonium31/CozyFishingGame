@@ -120,6 +120,7 @@ dialog input[type=range], dialog input[type=checkbox] { accent-color: var(--rust
 #tune { position: absolute; z-index: 2; inset: 0 -.5rem; width: calc(100% + 1rem); height: 100%; opacity: 0; cursor: ew-resize; }
 #scale:focus-within { outline: 3px solid #ff7a4a; outline-offset: 4px; border-radius: 4px; }
 .knobs { margin: .8rem 0; }
+#presets small { color: var(--rust); }
 .onair + .small { margin-top: .2rem; }
 .small a { color: var(--rust); }
 .knobs label { display: flex; align-items: center; gap: .5rem; margin: 0 .5rem; }

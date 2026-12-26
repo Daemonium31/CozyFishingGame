@@ -31,6 +31,7 @@ The radio uses real station names and plays their own live streams, found throug
 
 - It works with `npm run dev` and on a normal website such as Vercel. On a shared claude.ai page, live radio is blocked and the game plays its own music.
 - Stations may limit who can use their stream. Ask them before a public or paid release.
+- Each live station also has a `url`, a backup for when the directory cannot help. Update it if a station goes quiet.
 - To find a station's `live` number, search for it on radio-browser.info; it is the long id in the page address. Not every stream works in a browser.
 
 ## Putting it on Vercel

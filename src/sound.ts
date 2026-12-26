@@ -38,7 +38,7 @@ export function createSound() {
   motor.connect(muffle); hum.connect(muffle);
   muffle.connect(engine).connect(master);
   motor.start(); hum.start();
-  const radio = createRadio(ctx, master, noise), live = createLive();
+  const radio = createRadio(ctx, master, noise), live = createLive(ctx, master);
   let onAir: Live = 'none';
 
   function burst(freq: number, length: number, volume: number, type: BiquadFilterType = 'bandpass') {
