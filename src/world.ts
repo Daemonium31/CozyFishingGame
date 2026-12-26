@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { deckHeight, heightAt, walkable, WORLD_SIZE } from './terrain';
 import { mix, noise, smooth, streamX, VAN, type Place, type Spot, type TreeKind } from './places';
-import { air, box, build, contactShadows, cyl, dress, lit, refill, veils, type Field, lump, part, place, shade, solid, waves, type Vec3 } from './art';
+import { air, box, build, contactShadows, cyl, dress, leaves, lit, refill, veils, type Field, lump, part, place, shade, soft, solid, waves, type Vec3 } from './art';
+import { createFire } from './flame';
+import type { Stage } from './weather';
 import { Animal, Person } from './characters';
 import { Rig, shape, type Paint } from './models';
 
@@ -11,7 +14,11 @@ let seed = 7;
 const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 const leafy = (o: Parameters<typeof dress>[1]) => dress(new THREE.MeshLambertMaterial({ vertexColors: true }), o);
-const breeze = leafy({ sway: 0.012, grain: 0.6 }), brush = leafy({ sway: 0.012, grain: 0.5, fades: 1.45 }), grassy = leafy({ sway: 0.16, fades: 1 });
+export const breeze = leafy({ sway: 0.012, grain: 0.6, tree: true, glow: 0.25 }), brush = leafy({ sway: 0.012, grain: 0.5, fades: 1.45 }), grassy = leafy({ sway: 0.16, fades: 1, glow: 0.5 });
+// Only close to you, and only with full graphics: loose leaves on the trees, bending blades, and what lies on the ground
+const thin = (o: Parameters<typeof dress>[1]) => dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), o);
+const CROWN = 0.62, LAWN = 0.3, FLOOR = 0.42;
+export const crown = thin({ sway: 0.014, fades: CROWN, glow: 0.8, melts: true }), lawn = thin({ sway: 0.2, fades: LAWN, glow: 0.6 }), litter = thin({ fades: FLOOR, glow: 0.2 }), gravel = leafy({ grain: 0.8, fades: FLOOR });
 
 /** Soft round specks instead of squares, and never huge when one drifts past the camera. */
 function specks(color: THREE.ColorRepresentation, size: number, opacity = 1) {
@@ -51,7 +58,7 @@ function painter(p: Place) {
   };
 }
 
-const earth = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), { ground: true });
+export const earth = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), { ground: true });
 /** The land, in 25 tiles that share their points, so the ones behind you are skipped and no seams show. */
 function ground(paint: ReturnType<typeof painter>, trunks: Trunk[]) {
   const N = 180, TILES = 5, geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, N, N).rotateX(-Math.PI / 2);
@@ -82,11 +89,13 @@ function ground(paint: ReturnType<typeof painter>, trunks: Trunk[]) {
 }
 
 function water(p: Place) {
-  const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 180, 180).rotateX(-Math.PI / 2);
+  // Lies in the XY plane and is laid flat by turning the mesh, because the mirror expects that.
+  const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 180, 180);
   const pos = geo.attributes.position, depth = new Float32Array(pos.count), flow = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    depth[i] = -heightAt(pos.getX(i), pos.getZ(i));
-    flow[i] = p.id === 'home' ? 1 - smooth(5, 9, Math.abs(pos.getX(i) - streamX(pos.getZ(i)))) : 0;
+    const x = pos.getX(i), z = -pos.getY(i);
+    depth[i] = -heightAt(x, z);
+    flow[i] = p.id === 'home' ? 1 - smooth(5, 9, Math.abs(x - streamX(z))) : 0;
   }
   // Keep only the triangles near water; the rest of the sheet is buried in the hills.
   const all = geo.index!.array, wet: number[] = [];
@@ -96,25 +105,37 @@ function water(p: Place) {
   geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
   geo.setAttribute('flow', new THREE.BufferAttribute(flow, 1));
   const color = (v: string) => ({ value: new THREE.Color(v) });
+  const mirror = new Reflector(geo, { textureWidth: 1024, textureHeight: 1024, clipBias: 0.02, multisample: 2 }), glass = mirror.material as THREE.ShaderMaterial;
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     uniforms: {
+      uMirror: glass.uniforms.tDiffuse, uMirrorAt: glass.uniforms.textureMatrix, uFine: air.uFine,
       uTime: time, uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uGlow: color(p.sky.light),
-      uWavesMap: { value: waves }, uSurface: air.uSurface, uZenith: color(p.sky.zenith), uShallow: color(p.water.shallow), uDeep: color(p.water.deep), uSheen: color(p.water.sheen),
+      uWavesMap: { value: waves }, uSurface: air.uSurface, uZenith: color(p.sky.zenith), uShallow: color(p.water.shallow), uDeep: color(p.water.deep), uSheen: color(p.water.sheen), uRain: air.uRain, uWind: air.uWind, uDull: { value: 0 },
       uFog: { value: new THREE.Vector2(...p.sky.fog) }, uWaves: { value: p.sound.waves ? 1 : 0 }, uNight: { value: p.sky.night ? 1 : 0 },
     },
     vertexShader: `
       attribute float depth; attribute float flow;
+      uniform mat4 uMirrorAt; varying vec4 vMirror;
       varying vec3 vWorld; varying float vDepth; varying float vFlow;
       void main() {
+        vMirror = uMirrorAt * vec4(position, 1.);
         vDepth = depth; vFlow = flow;
         vWorld = (modelMatrix * vec4(position, 1.)).xyz;
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
       }`,
     fragmentShader: `
-      uniform float uTime, uWaves, uNight; uniform sampler2D uWavesMap, uSurface; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog;
+      uniform float uTime, uWaves, uNight, uFine, uRain, uWind, uDull; uniform sampler2D uWavesMap, uSurface, uMirror; varying vec4 vMirror; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog;
       varying vec3 vWorld; varying float vDepth; varying float vFlow;
       vec2 wave(vec2 p, vec2 dir, float freq, float speed) { return dir * cos(dot(p, dir) * freq + uTime * speed); }
+      /** Rings where drops land: each cell of a grid gets one, again and again, somewhere new. */
+      vec2 rings(vec2 p, float t) {
+        vec2 c = floor(p), out2 = vec2(0.);
+        float own = fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5), k = fract(t + own), turn = floor(t + own);
+        vec2 at = .25 + .5 * fract(sin(vec2(dot(c + turn, vec2(269.5, 183.3)), dot(c - turn, vec2(113.5, 71.9)))) * 43758.5), d = p - c - at;
+        float r = length(d);
+        return step(own, uRain) * normalize(d + 1e-4) * sin((r - k * .42) * 46.) * smoothstep(.1, .0, abs(r - k * .42)) * (1. - k);
+      }
       void main() {
         vec2 p = vWorld.xz - vec2(0., uTime * 1.3 * vFlow);
         p += .5 * vec2(sin(p.y * .37), cos(p.x * .31));
@@ -125,22 +146,32 @@ function water(p: Place) {
         vec3 eye = toEye / dist;
         // Two sheets of small waves sliding over each other
         vec2 chop = texture2D(uWavesMap, p * .16 + uTime * vec2(.017, .011)).rg + texture2D(uWavesMap, p.yx * .071 - uTime * vec2(.009, .013)).rg - 1.;
-        vec2 fine = (slope * .035 + chop * (.16 + .08 * uWaves)) / (1. + dist * .03);
+        vec2 fine = (slope * .035 + chop * (.16 + .08 * uWaves) * (.5 + uWind * 1.7)) / (1. + dist * .03);
+        if (uRain > .02 && dist < 45.) fine += (rings(p * 1.7, uTime * 1.6) + rings(p * 2.9 + 7.3, uTime * 1.9)) * .34 * smoothstep(45., 12., dist);
         vec3 n = normalize(vec3(fine.x, 1., fine.y));
         float edge = pow(1. - max(dot(eye, n), 0.), 3.);
         vec3 col = mix(uShallow, uDeep, smoothstep(0., mix(1.6, 2.2, uWaves), vDepth));
         // The sky, mirrored
         vec3 up = reflect(-eye, n);
         vec3 above = mix(uHaze, uZenith, smoothstep(.0, .55, abs(up.y)));
-        above = mix(above, vec3(1.), .5 * (1. - uNight) * smoothstep(.5, .72, texture2D(uSurface, up.xz / (abs(up.y) + .25) * .09 + uTime * .0016).b));
+        above = mix(above, vec3(1.), .5 * (1. - uNight) * (1. - uDull) * smoothstep(.5, .72, texture2D(uSurface, up.xz / (abs(up.y) + .25) * .09 + uTime * .0016).b));
         above += uGlow * pow(max(dot(up, uSun), 0.), 24.) * .5;
-        col = mix(col, mix(above, uSheen, .3), .06 + edge * .72);
+        if (uFine > .5) {
+          // The real hills, trees and sky, stretched by the waves the way water smears them
+          vec2 at = vMirror.xy / vMirror.w + fine * vec2(.22, .5);
+          above = min((texture2D(uMirror, at).rgb * 2. + texture2D(uMirror, at + fine.yx * .12).rgb + texture2D(uMirror, at + vec2(0., fine.y * .3)).rgb) * .25, vec3(3.));
+          col = mix(col, above, .1 + edge * .8);
+          // Sparks of sun on the wave tops
+          vec2 tips = texture2D(uWavesMap, p * .83 + uTime * vec2(.03, -.02)).rg + texture2D(uWavesMap, p.yx * .57 - uTime * vec2(.02, .035)).rg - 1.;
+          vec3 facet = normalize(vec3(fine.x + tips.x * .28, 1., fine.y + tips.y * .28));
+          col += uGlow * pow(max(dot(reflect(-eye, facet), uSun), 0.), 260.) * 2.6 * smoothstep(90., 20., dist);
+        } else col = mix(col, mix(above, uSheen, .3), .06 + edge * .72);
         // Caustic net in the shallows
         float net = 1.15 * abs(sin(p.x * 1.9 + slope.y * .8 + chop.x * 2.) + sin(p.y * 2.1 + slope.x * .8 + chop.y * 2.));
         col += uGlow * smoothstep(.22, .0, net) * smoothstep(1.4, .1, vDepth) * .13 * (1. - uNight);
         col += uGlow * pow(max(dot(up, uSun), 0.), 420.) * 2.2;
         // Northern lights, stretched across the fjord
-        col += uNight * vec3(.1, .6, .42) * edge * (.16 + .16 * sin(vWorld.z * .07 + slope.x * .5 + uTime * .2));
+        col += (1. - uDull) * uNight * vec3(.1, .6, .42) * edge * (.16 + .16 * sin(vWorld.z * .07 + slope.x * .5 + uTime * .2));
         float lap = vDepth + sin(uTime * .9 + p.x * 1.1 + p.y * .8) * .035 - uWaves * (.12 + .12 * sin(uTime * .7 + vWorld.z * .08));
         float foam = smoothstep(.16, .03, lap) * smoothstep(-.14, .0, lap);
         float roll = uWaves * smoothstep(.93, 1., sin(vDepth * 5. + uTime * .9 + sin(vWorld.z * .15) * 1.2)) * smoothstep(1.7, .3, vDepth);
@@ -153,26 +184,30 @@ function water(p: Place) {
         #include <colorspace_fragment>
       }`,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.renderOrder = 1;
-  if (!p.sound.waves) return [mesh];
+  const reflect = mirror.onBeforeRender;
+  mirror.onBeforeRender = () => { /* drawn on its own, before the frame: see `prepare` below */ };
+  mirror.material = mat;
+  mirror.rotation.x = -Math.PI / 2;
+  mirror.renderOrder = 1;
+  if (!p.sound.waves) return { sheets: [mirror], mirror, reflect };
   // Open water carries on past the edge of the land, out into the haze.
-  const far = new THREE.CircleGeometry(290, 48).rotateX(-Math.PI / 2), n = far.attributes.position.count;
+  const far = new THREE.CircleGeometry(290, 48), n = far.attributes.position.count;
   far.setAttribute('depth', new THREE.BufferAttribute(new Float32Array(n).fill(2.2), 1));
   far.setAttribute('flow', new THREE.BufferAttribute(new Float32Array(n), 1));
   const sea = new THREE.Mesh(far, mat);
   sea.position.y = -0.7;
-  return [mesh, sea];
+  sea.rotation.x = -Math.PI / 2;
+  return { sheets: [mirror, sea], mirror, reflect };
 }
 
-function sky(p: Place) {
+export function sky(p: Place) {
   const color = (v: string) => ({ value: new THREE.Color(v) });
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uZenith: color(p.sky.zenith), uGlow: color(p.sky.glow), uNight: { value: p.sky.night ? 1 : 0 }, uTime: time, uSurface: air.uSurface },
+    uniforms: { uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uZenith: color(p.sky.zenith), uGlow: color(p.sky.glow), uNight: { value: p.sky.night ? 1 : 0 }, uTime: time, uSurface: air.uSurface, uGrey: { value: 0 }, uFlash: { value: 0 }, uDeck: { value: new THREE.Color() } },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `uniform vec3 uSun, uHaze, uZenith, uGlow; uniform float uTime, uNight; uniform sampler2D uSurface; varying vec3 vDir;
+    fragmentShader: `uniform vec3 uSun, uHaze, uZenith, uGlow, uDeck; uniform float uTime, uNight, uGrey, uFlash; uniform sampler2D uSurface; varying vec3 vDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.99, 78.23, 37.72))) * 43758.55); }
       void main() {
         vec3 d = normalize(vDir);
@@ -194,6 +229,10 @@ function sky(p: Place) {
           vec3 tint = mix(vec3(.12, 1., .55), vec3(.55, .3, 1.), smoothstep(.25, .8, d.y + .12 * sin(q.x * 2.)));
           col += tint * curtain * rays * smoothstep(.06, .3, d.y) * .8;
         }
+        // Low cloud covers everything: heavy underneath, brighter where it is thin
+        float heap = texture2D(uSurface, high * .085 + uTime * vec2(.0022, .001)).b * .6 + texture2D(uSurface, high * .24 - uTime * .0016).b * .4;
+        vec3 deck = uDeck * mix(1., .55 + .95 * heap, smoothstep(.0, .35, d.y));
+        col = mix(col, deck, smoothstep(.0, 1., uGrey) * (.75 + .25 * uGrey)) + uFlash * vec3(.5, .55, .75) * (.4 + heap);
         gl_FragColor = vec4(col, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -205,18 +244,30 @@ function sky(p: Place) {
   return mesh;
 }
 
-const TREES: Record<Exclude<TreeKind, 'heather'>, { models: string[]; tall: number; paint: Paint; r?: number }> = {
+export const TREES: Record<Exclude<TreeKind, 'heather'>, { models: string[]; tall: number; paint: Paint; r?: number }> = {
   pine: { models: ['PineTree_1', 'PineTree_2', 'PineTree_4'], tall: 4.6, paint: { Wood: '#7a5a42', Green: '#5f9363' } },
   snowPine: { models: ['PineTree_Snow_1', 'PineTree_Snow_2', 'PineTree_Snow_4'], tall: 4.8, paint: { Wood: '#6a5a58', Green: '#4f8078', Snow: '#f4f9ff' } },
   amber: { models: ['CommonTree_1', 'CommonTree_2', 'CommonTree_5'], tall: 4.4, paint: { Wood: '#7d5a40', Green: '#e79a43' } },
   olive: { models: ['CommonTree_2', 'CommonTree_3', 'CommonTree_5'], tall: 4.4, paint: { Wood: '#7d5a40', Green: '#a5b355', DarkGreen: '#8da24e' } },
   birch: { models: ['BirchTree_1', 'BirchTree_3'], tall: 5, paint: { White: '#f2ebe0', Black: '#4a423e', Green: '#d9c04f', DarkGreen: '#c4a540' } },
-  willow: { models: ['Willow_1'], tall: 5, paint: { Wood: '#7d654a', DarkGreen: '#93b35c' } },
+  willow: { models: ['CommonTree_3', 'CommonTree_1'], tall: 5, paint: { Wood: '#7d654a', Green: '#a9c46a', DarkGreen: '#93b35c' } },
   cherry: { models: ['CommonTree_1', 'CommonTree_2', 'CommonTree_5'], tall: 4.4, paint: { Wood: '#6b4c48', Green: '#f7a9c1' } },
   cherryPale: { models: ['CommonTree_1', 'CommonTree_3', 'CommonTree_5'], tall: 4.4, paint: { Wood: '#6b4c48', Green: '#fcd9e3', DarkGreen: '#f8c4d4' } },
   palm: { models: ['PalmTree_1', 'PalmTree_2', 'PalmTree_3'], tall: 5.4, paint: { Wood: '#a88460', Green: '#6fbf57', DarkGreen: '#4fa351', Coconuts: '#7a5136' }, r: 0.25 },
   shrub: { models: ['Bush_1', 'Plant_4', 'Plant_3'], tall: 0.95, paint: { Green: '#64b558', DarkGreen: '#4ba05a' }, r: 0.3 },
   bamboo: { models: ['Bamboo'], tall: 5.4, paint: { Green: '#a3c46a', DarkGreen: '#7fae58' }, r: 0.15 },
+};
+
+export const tuft = (tall: number, w: number, n: number) => {
+  const g = build(Array.from({ length: n }, (_, i) => {
+    const a = i * 2.4;
+    // One triangle seen from both sides; fuller blades cost far too much at this number.
+    const blade = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, 0, tall, 0, w, 0, 0, -w, 0, 0, 0, tall, 0], 3));
+    return part(blade, '#ffffff', [Math.cos(a) * w * 2.7, 0, Math.sin(a) * w * 2.7], [Math.sin(a) * 0.3, a * 1.7, -Math.cos(a) * 0.3]);
+  })).geometry;
+  const nrm = g.attributes.normal;
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
+  return shade(g, 0.6, 1.42);
 };
 
 function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>) {
@@ -227,7 +278,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
 
   /** Scatters copies of one shape. With `near`, only copies around the player are drawn, out to that many times the reach of the grass. */
   function scatter(geo: THREE.BufferGeometry, mat: THREE.Material, count: number, size: readonly [number, number], fits: (x: number, z: number, h: number) => boolean,
-    opt: { shadows?: boolean; matchGround?: boolean; reach?: number; lift?: number; near?: number; placed?: (x: number, z: number, s: number) => void } = {}) {
+    opt: { shadows?: boolean; matchGround?: boolean; reach?: number; lift?: number; near?: number; rich?: boolean; coat?: THREE.BufferGeometry | null; placed?: (x: number, z: number, s: number) => void } = {}) {
     const spots: Field['spots'] = [];
     for (let tries = 0; spots.length < count && tries < count * 40; tries++) {
       const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * (opt.reach ?? 118), x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
@@ -241,10 +292,18 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
       spots.push({ x, z, matrix: o.matrix.clone(), color: tint.clone() });
       opt.placed?.(x, z, s);
     }
+    if (opt.coat) {
+      const mesh = new THREE.InstancedMesh(opt.coat, crown, spots.length), field = { mesh, spots, reach: CROWN, rich: true };
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      refill(field, 0, 0, 1);
+      fields.push(field);
+    }
     // Things that are always drawn are split into quarters, so whatever lies behind you is skipped.
     for (const part of opt.near ? [spots] : [0, 1, 2, 3].map((q) => spots.filter((s) => (s.x > 0 ? 1 : 0) + (s.z > 0 ? 2 : 0) === q))) {
       if (!part.length) continue;
-      const mesh = new THREE.InstancedMesh(geo, mat, part.length), field = { mesh, spots: part, reach: opt.near ?? Infinity };
+      const mesh = new THREE.InstancedMesh(geo, mat, part.length), field = { mesh, spots: part, reach: opt.near ?? Infinity, rich: opt.rich };
       mesh.castShadow = opt.shadows ?? false;
       mesh.receiveShadow = true;
       scene.add(mesh);
@@ -264,12 +323,12 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
       continue;
     }
     const { models, tall, paint: colors, r = 0.35 } = TREES[t.kind], low = t.kind === 'shrub';
-    for (const m of models) scatter(shade(shape(m, tall, colors)), breeze, Math.ceil(t.count / models.length), t.size, (x, z, h) =>
+    for (const m of models) for (const tree of [shade(shape(m, tall, colors))]) scatter(tree.setAttribute('cover', new THREE.BufferAttribute(tree.userData.cover, 1)), breeze, Math.ceil(t.count / models.length), t.size, (x, z, h) =>
       h > (palms ? 0.7 : 0.95) && h < 34 && clear(x, z, low ? 0.6 : 1.8) && trunks.every((q) => (q.x - x) ** 2 + (q.z - z) ** 2 > (low ? 3 : 11))
       && (Math.hypot(x, z) > p.size - 2 || noise(x * 0.05 + 20, z * 0.05) > (palms ? 0.3 : 0.42)
         // Willows and bamboo keep to the water's edge.
         || t.kind === 'willow' || t.kind === 'bamboo') && (t.kind !== 'willow' || p.waters.some((w) => w.near(x, z) < 8)),
-      { shadows: true, placed: (x, z, s) => trunks.push({ x, z, r: r * s + 0.25 }) });
+      { shadows: true, coat: t.kind === 'palm' || t.kind === 'bamboo' ? null : leaves(tree, low ? 260 : 2200, low ? 0.09 : t.kind.toLowerCase().includes('pine') ? 0.2 : 0.17), placed: (x, z, s) => trunks.push({ x, z, r: r * s + 0.25 }) });
   }
 
   const snowy = p.id === 'norway';
@@ -282,28 +341,39 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
     ['Plant_1', 0.4, 90, { Green: '#7fae58' }], ['Plant_3', 0.65, 70, { DarkGreen: '#5f9a5a' }], ['Plant_5', 0.8, 45, { Yellow: '#c5cf6c', Pink: p.flowers[2] }],
     ['Flowers', 0.6, 120, { Green: '#7fae58', Cyan: p.flowers[0], Yellow: '#ffd86b' }], ['WoodLog_Moss', 0.55, 9, { Green: '#7fae58' }], ['TreeStump_Moss', 0.55, 14, { Green: '#7fae58' }],
   ];
-  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45 });
+  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { coat: m.startsWith('Bush') ? leaves(shape(m, tall, colors), 420, 0.085) : null, shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45 });
 
   // Grass takes the colour of the ground beneath it and lightens toward the tips.
-  const tuft = (tall: number, w: number, n: number) => {
-    const g = build(Array.from({ length: n }, (_, i) => {
-      const a = i * 2.4;
-      // One triangle seen from both sides; fuller blades cost far too much at this number.
-      const blade = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, 0, tall, 0, w, 0, 0, -w, 0, 0, 0, tall, 0], 3));
-      return part(blade, '#ffffff', [Math.cos(a) * w * 2.7, 0, Math.sin(a) * w * 2.7], [Math.sin(a) * 0.3, a * 1.7, -Math.cos(a) * 0.3]);
-    })).geometry;
-    const nrm = g.attributes.normal;
-    for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
-    return shade(g, 0.9, 1.3);
-  };
   if (!snowy) for (const [n, reach] of [[9000, 92], [5000, 34]]) scatter(tuft(0.42, 0.042, 6), grassy, n, [0.6, 1.5], (x, z, h) => h > (palms ? 1.5 : 0.75) && h < 14 && Math.hypot(x, z) > 4.6 && Math.hypot(x + 3.6, z + 2.9) > 1.9 && Math.hypot(x - 4.4, z + 4.6) > 2.3 && Math.hypot(x - VAN.x, z - VAN.z) > 2 && pathDistance(p, x, z) > 1.1 && noise(x * 0.13, z * 0.13 + 50) > 0.28, { matchGround: true, reach, near: 1 });
+  // Close to you the grass turns into single blades that bend.
+  const blade = (w: number, tall: number) => {
+    const at = (k: number, side: number) => [side * w * (1 - k * 0.75), tall * k * (1 - k * 0.12), tall * 0.42 * k * k], v: number[] = [];
+    for (const [a, b] of [[0, 0.4], [0.4, 0.75]]) v.push(...at(a, -1), ...at(a, 1), ...at(b, 1), ...at(a, -1), ...at(b, 1), ...at(b, -1));
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...v, ...at(0.75, -1), ...at(0.75, 1), ...at(1, 0)], 3));
+  };
+  const upright = (g: THREE.BufferGeometry) => { const n = g.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); return g; };
+  const open = (x: number, z: number) => Math.hypot(x, z) > 4.6 && Math.hypot(x + 3.6, z + 2.9) > 1.9 && Math.hypot(x - 4.4, z + 4.6) > 2.3 && Math.hypot(x - VAN.x, z - VAN.z) > 2;
+  if (!snowy) scatter(shade(upright(build(Array.from({ length: 11 }, (_, i) => part(blade(0.008 + (i % 3) * 0.003, 0.3 + ((i * 5) % 7) * 0.055), '#ffffff', [Math.cos(i * 2.4) * 0.05 * (i % 4), 0, Math.sin(i * 2.4) * 0.05 * (i % 4)], [0, i * 2.4, 0]))).geometry), 0.42, 1.55), lawn, 46000, [0.6, 1.3],
+    (x, z, h) => h > (palms ? 1.5 : 0.7) && h < 14 && open(x, z) && pathDistance(p, x, z) > 0.9 && noise(x * 0.13, z * 0.13 + 50) > 0.2, { matchGround: true, reach: 62, near: LAWN, rich: true });
+  // Pebbles along paths and shores, and whatever the trees have dropped
+  scatter(shade(build(Array.from({ length: 5 }, (_, i) => part(lump(0.034 + (i % 3) * 0.024, 0.5, 0), i % 2 ? p.ground.rock : '#a39a90', [Math.cos(i * 2.4) * 0.11 * i, 0.012, Math.sin(i * 2.4) * 0.11 * i], [i, i * 2, 0], [1.2, 0.6, 1]))).geometry, 0.7, 1.15), gravel, 1500, [0.45, 1.2],
+    (x, z, h) => { const d = pathDistance(p, x, z), r = Math.hypot(x, z); return (h > -0.35 && h < 0.75 && noise(x * 0.3, z * 0.3) > 0.4) || (h > 0.5 && ((d > 0.7 && d < 2) || (r > 3 && r < 6.5)) && noise(x, z) > 0.35); }, { reach: 74, near: FLOOR, rich: true });
+  const fallen = { home: ['#e79a43', '#c9703a', '#d9c04f'], japan: ['#f7a9c1', '#fcd9e3', '#ffffff'], norway: ['#6b5a52', '#7a5a42', '#4f8078'], philippines: ['#fff4df', '#f6b8a0', '#a88460'], scotland: ['#d9a648', '#b0703a', '#a78fc0'] }[p.id];
+  scatter(upright(build(Array.from({ length: 7 }, (_, i) => part(new THREE.CircleGeometry(0.04 + (i % 3) * 0.012, 4), fallen[i % 3], [Math.cos(i * 2.4) * 0.16 * Math.sqrt(i), 0.065, Math.sin(i * 2.4) * 0.16 * Math.sqrt(i)], [-1.57 + Math.sin(i * 7) * 0.4, Math.sin(i * 3) * 0.4, i], [1, 0.55, 1]))).geometry), litter, 2200, [0.6, 1.2],
+    (x, z, h) => h > 0.5 && h < 14 && (palms ? h < 1.8 : trunks.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 14)), { reach: 74, near: FLOOR, rich: true });
+  if (!snowy) {
+    // Ferns: arching fronds with leaflets down both sides
+    const frond = (turn: number) => Array.from({ length: 9 }, (_, i) => { const k = (i + 1) / 10; return [-1, 1].map((s) => part(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.022, 0, 0, 0.022, s * 0.2 * Math.sin(k * 2.6 + 0.35), 0.01, 0.05], 3)), i % 2 ? '#6f9d4e' : '#5d8a48', [0, Math.sin(k * 2.2) * 0.34, k * 0.62])).map((g) => place(g, [0, 0, 0], [0, turn, 0])); }).flat();
+    scatter(shade(upright(build(Array.from({ length: 8 }, (_, i) => frond(i * 0.785 + (i % 3) * 0.2)).flat()).geometry), 0.7, 1.25), crown, 420, [0.8, 1.7], (x, z, h) => h > 0.8 && h < 16 && clear(x, z, 0) && trunks.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 9), { reach: 80, near: CROWN, rich: true });
+  }
   if (!palms) scatter(shade(shape('Grass', 1.5, { Green: snowy ? '#b9c2b6' : '#b7ab5f' }), 0.7, 1.15), grassy, 220, [0.6, 1.15], (x, z, h) =>
     h > -0.35 && h < 0.3 && noise(x * 0.14, z * 0.14 + 80) > 0.5 && Math.abs(z - (p.bridge?.z ?? 99)) > 3, { reach: 90, near: 1 });
-  for (const petal of p.flowers) scatter(build([
+  // Flowers grow in drifts, thickest near you, with a few strays between.
+  for (const petal of p.flowers) for (const drift of snowy ? [false] : [false, true]) scatter(build([
     part(cyl(0.012, 0.018, 0.3, 3), '#7fae58', [0, 0.15, 0]),
-    ...[0, 1, 2, 3, 4].map((i) => part(new THREE.OctahedronGeometry(0.05), petal, [Math.cos(i * 1.257) * 0.06, 0.32, Math.sin(i * 1.257) * 0.06], [0, 0, 0], [1, 0.5, 1])),
-    part(new THREE.OctahedronGeometry(0.035), '#ffd86b', [0, 0.335, 0]),
-  ]).geometry, grassy, 330, [0.8, 1.6], (x, z, h) => h > 0.8 && h < 12 && pathDistance(p, x, z) > 1.1 && Math.hypot(x, z) > 5.2 && noise(x * 0.17 + petal.charCodeAt(1), z * 0.17) > 0.55, { reach: 88, near: 1 });
+    ...[0, 1, 2, 3, 4].map((i) => part(new THREE.ConeGeometry(0.052, 0.05, 4, 1, true), petal, [Math.cos(i * 1.257) * 0.06, 0.32, Math.sin(i * 1.257) * 0.06], [0, 0, 0], [1, 0.5, 1])),
+    part(new THREE.ConeGeometry(0.035, 0.05, 4, 1, true), '#ffd86b', [0, 0.345, 0]),
+  ]).geometry, grassy, drift ? 1900 : 330, [0.55, 1.15], (x, z, h) => h > 0.8 && h < 12 && pathDistance(p, x, z) > 1.1 && Math.hypot(x, z) > 5.2 && (drift ? noise(x * 0.055 + petal.charCodeAt(1) * 3, z * 0.055 + petal.charCodeAt(2)) > 0.66 : noise(x * 0.17 + petal.charCodeAt(1), z * 0.17) > 0.55), { reach: drift ? 74 : 88, near: 1, rich: drift });
   if (p.id === 'home' || p.id === 'japan') scatter(shape('Lilypad', 0.16, { Green: '#79a758', Pink: '#fbb9cb' }), solid, 34, [0.7, 1.4], (x, z, h) => h < -0.4 && p.waters[0].near(x, z) < -2.5 && noise(x * 0.3, z * 0.3) > 0.5 && (p.id === 'japan' || x < -30), { reach: 65, lift: 0.02 });
   return { trunks, fields };
 }
@@ -347,20 +417,40 @@ function spotMesh(s: Spot): THREE.Object3D {
   }
 }
 
-function camper() {
+/** A little wooden radio with a lit dial. */
+export function radioModel() {
+  const g = new THREE.Group();
+  g.add(build([
+    part(box(0.52, 0.3, 0.17), '#9a5f38', [0, 0.17, 0]), part(box(0.48, 0.26, 0.02), '#f3e3c0', [0, 0.17, 0.085]), part(cyl(0.095, 0.095, 0.02, 14), '#5a4030', [-0.12, 0.15, 0.098], [1.57, 0, 0]),
+    ...[0, 1, 2].map((i) => part(box(0.15, 0.008, 0.01), '#d8b98a', [-0.12, 0.11 + i * 0.04, 0.111])),
+    ...[0.08, 0.18].map((x) => part(cyl(0.028, 0.028, 0.03, 10), '#b34f2b', [x, 0.09, 0.105], [1.57, 0, 0])), part(cyl(0.006, 0.006, 0.55, 4), '#c9ccd2', [0.31, 0.55, -0.05], [0, 0, -0.35]), part(new THREE.TorusGeometry(0.16, 0.014, 5, 12, 3.14), '#5a4030', [0, 0.32, 0]),
+  ]), build([part(box(0.2, 0.07, 0.01), '#ffcf7a', [0.12, 0.2, 0.1])], lit));
+  return g;
+}
+/** Opened over people when it rains. */
+function umbrella(color: string) {
+  const m = build([part(new THREE.ConeGeometry(0.72, 0.3, 9, 1, true), color, [0, 0.22, 0]), part(new THREE.ConeGeometry(0.71, 0.27, 9, 1, true).scale(-1, 1, 1), '#3a2a20', [0, 0.21, 0]), part(cyl(0.012, 0.012, 0.85, 5), '#7a5639', [0, -0.1, 0])]);
+  m.visible = false;
+  return m;
+}
+
+/** `road`: without the awning, and with wheels that turn. */
+export function camper(road = false) {
   const cream = '#fbf0dc', teal = '#3f9a98', dark = '#39343a';
-  const van = new THREE.Group();
+  const van = new THREE.Group(), AXLES = [-1.2, 1.2];
+  const tyre = (x: number, z: number, y = 0.36) => [part(cyl(0.36, 0.36, 0.24, 12), dark, [x, y, z], [0, 0, 1.57]), part(cyl(0.18, 0.18, 0.26, 10), cream, [x, y, z], [0, 0, 1.57]), ...[0, 1, 2].map((i) => part(box(0.27, 0.05, 0.3), '#c9b48f', [x, y, z], [i * 1.05, 0, 0]))];
+  if (road) van.userData.wheels = AXLES.flatMap((z) => [-0.82, 0.82].map((x) => { const w = build(tyre(0, 0, 0)); w.position.set(x, 0.36, z); w.userData.front = z > 0; van.add(w); return w; }));
   van.add(build([
     part(box(1.75, 0.75, 3.9), teal, [0, 0.8, 0]), part(box(1.7, 0.85, 3.45), cream, [0, 1.55, -0.2]), part(box(1.76, 0.08, 3.92), cream, [0, 1.17, 0]),
     part(box(1.6, 0.6, 0.06), dark, [0, 1.6, 1.51], [-0.18, 0, 0]), part(box(1.45, 0.1, 2.9), teal, [0, 2.02, -0.3]),
     ...[-0.95, 0.15].flatMap((z) => [-0.86, 0.86].map((x) => part(box(0.04, 0.45, 0.85), dark, [x, 1.6, z]))),
-    ...[-1.2, 1.2].flatMap((z) => [-0.82, 0.82].flatMap((x) => [part(cyl(0.36, 0.36, 0.24, 12), dark, [x, 0.36, z], [0, 0, 1.57]), part(cyl(0.18, 0.18, 0.26, 10), cream, [x, 0.36, z], [0, 0, 1.57])])),
+    ...(road ? [] : AXLES.flatMap((z) => [-0.82, 0.82].flatMap((x) => tyre(x, z)))),
     part(box(1.8, 0.14, 0.12), cream, [0, 0.5, 1.97]), part(cyl(0.2, 0.2, 0.04, 12), cream, [0, 0.98, 1.96], [1.57, 0, 0]),
     // Luggage, a surfboard and an awning
     place(shape('Crate', 0.4, { Wood: '#c99a66', DarkWood: '#8a6242' }), [-0.35, 2.07, -1]), place(shape('Backpack', 0.45, { Green: '#c25a3b' }), [0.3, 2.07, -1.1]), part(lump(0.22, 0.2, 1), '#e0a94a', [0.25, 2.2, -0.4], [0, 0, 0], [1, 0.7, 1.5]),
     part(new THREE.IcosahedronGeometry(0.3, 1), '#f3a65b', [-0.35, 2.12, 0.4], [0, 0, 0], [0.8, 0.13, 3]),
-    ...Array.from({ length: 6 }, (_, i) => part(box(0.96, 0.03, 0.34), i % 2 ? cream : '#e2725b', [1.32, 1.86, -1.05 + i * 0.34], [0, 0, -0.16])),
-    ...[-1.15, 0.75].map((z) => part(cyl(0.02, 0.02, 1.8, 4), '#8a6242', [1.75, 0.88, z])),
+    ...Array.from({ length: road ? 0 : 6 }, (_, i) => part(box(0.96, 0.03, 0.34), i % 2 ? cream : '#e2725b', [1.32, 1.86, -1.05 + i * 0.34], [0, 0, -0.16])),
+    ...(road ? [] : [-1.15, 0.75]).map((z) => part(cyl(0.02, 0.02, 1.8, 4), '#8a6242', [1.75, 0.88, z])),
   ]));
   van.add(build([-0.6, 0.6].map((x) => part(new THREE.SphereGeometry(0.13, 10, 6), '#ffe9b0', [x, 0.9, 1.95], [0, 0, 0], [1, 1, 0.4])), lit));
   return van;
@@ -424,6 +514,15 @@ export function castsShadow(who: THREE.Object3D, on: boolean) {
   who.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = on && (o as THREE.Mesh).material !== lit; });
 }
 
+/** Hands the light of a place to every material. */
+export function mood(p: Place) {
+  air.uRim.value.set(p.sky.haze).multiplyScalar(p.sky.night ? 0.5 : 0.28);
+  air.uClouds.value = p.air.clouds;
+  air.uSnow.value = p.id === 'norway' ? 1 : 0;
+  air.uSunDir.value.set(...p.sky.sun).normalize();
+  air.uSunGlow.value.set(p.sky.light).multiplyScalar(p.sky.night ? 0.3 : 1);
+}
+
 export function createWorld(scene: THREE.Scene, p: Place) {
   seed = 7 + p.id.length * 31;
   const root = new THREE.Group();
@@ -431,14 +530,16 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   scene.fog = new THREE.Fog(p.sky.haze, ...p.sky.fog);
   const sunDir = new THREE.Vector3(...p.sky.sun).normalize(), dome = sky(p), paint = painter(p);
   const { trunks, fields } = plants(root, p, paint);
-  root.add(dome, ...ground(paint, trunks), ...water(p));
-  root.add(new THREE.HemisphereLight(p.sky.above, p.sky.below, p.sky.fill));
+  const lake = water(p);
+  const reflect = lake.reflect as unknown as (this: Reflector, r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) => void;
+  root.add(dome, ...ground(paint, trunks), ...lake.sheets);
+  const hemi = new THREE.HemisphereLight(p.sky.above, p.sky.below, p.sky.fill);
+  root.add(hemi);
   // Sky light from the far side, so shaded faces keep their shape
   const bounce = new THREE.DirectionalLight(p.sky.zenith, 0.55);
   bounce.position.set(-p.sky.sun[0], 0.5, -p.sky.sun[2]);
   root.add(bounce);
-  air.uRim.value.set(p.sky.haze).multiplyScalar(p.sky.night ? 0.5 : 0.28);
-  air.uClouds.value = p.air.clouds;
+  mood(p);
   const sun = new THREE.DirectionalLight(p.sky.light, p.sky.power);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -447,6 +548,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   root.add(sun, sun.target);
 
   let light = false, lastX = Infinity, lastZ = Infinity;
+  const facing = new THREE.Vector3(), faced = new THREE.Vector3();
   const shadows = contactShadows(24);
   root.add(shadows.mesh);
 
@@ -486,23 +588,14 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   at(camper(), VAN.x, VAN.z, -1.9);
   for (const k of [-1, 0, 1]) trunks.push({ x: VAN.x + Math.sin(-1.9) * k * 1.15, z: VAN.z + Math.cos(-1.9) * k * 1.15, r: 1 });
 
+  // ----- Radio -----
+  const radioSet = at(radioModel(), -2.55, -1.5, 0.5);
+
   // ----- Fire -----
   const fire = at(new THREE.Group(), 0, 0);
   fire.visible = false;
-  const flames = ([['#ff7a2e', 0.32, 0.8, 0.5], ['#ffa03a', 0.25, 0.62, 0.65], ['#ffd060', 0.18, 0.45, 0.85], ['#fff6c8', 0.1, 0.28, 1]] as const).map(([color, r, h, opacity], i) => {
-    const g = new THREE.IcosahedronGeometry(r, 1), q = g.attributes.position;
-    for (let v = 0; v < q.count; v++) {
-      const up = q.getY(v) / r, pinch = up > 0 ? 1 - up * 0.55 : 1;
-      q.setXYZ(v, q.getX(v) * pinch, 0.3 + (up > 0 ? up * h : up * 0.2), q.getZ(v) * pinch);
-    }
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.5), transparent: true, opacity, depthWrite: false }));
-    m.renderOrder = i + 2;
-    fire.add(m);
-    return m;
-  });
-  const sparkPos = new Float32Array(26 * 3), sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sparkPos, 3)), specks(new THREE.Color(2.4, 1.3, 0.5), 0.05));
-  sparks.frustumCulled = false;
-  fire.add(sparks);
+  const blaze = createFire();
+  fire.add(blaze.group);
   // Always present at zero, because adding a light later would stall while shaders rebuild.
   const glow = lamp(0, heightAt(0, 0) + 1.1, 0, '#ff9a4a', 0, p.sky.night ? 22 : 16);
 
@@ -674,9 +767,14 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   }, 17);
   for (const f of [gulls, flutter]) if (f) root.add(f.mesh);
   const clouds = Array.from({ length: p.sky.night ? 0 : 9 }, (_, i) => {
-    // Unlit, with a soft shade underneath: lit clouds looked like floating rocks.
-    const puff = (j: number) => part(lump(4 + rand() * 5, 0.12, 3), '#ffffff', [(j - 3) * 5.5, rand() * 2 - Math.abs(j - 3) * 0.7, rand() * 5], [0, 0, 0], [1.3, 0.62, 1]);
-    const m = new THREE.Mesh(shade(build(Array.from({ length: 7 }, (_, j) => puff(j))).geometry, 0.8, 1.04), new THREE.MeshBasicMaterial({ color: p.sky.cloud, vertexColors: true, transparent: true, opacity: 0.9, fog: false }));
+    // Heaps of soft round puffs, sunlit on top and tinted by the haze below
+    const n = 46, at = new Float32Array(n * 3), tints = new Float32Array(n * 3), wide = 14 + rand() * 12, low = new THREE.Color(p.sky.haze).lerp(new THREE.Color(p.sky.cloud), 0.35), c = new THREE.Color();
+    for (let j = 0; j < n; j++) {
+      const x = (rand() + rand() - 1) * wide, up = rand() * 9 * (1 - (x / wide) ** 2);
+      at.set([x, up, (rand() - 0.5) * 9], j * 3);
+      c.copy(low).lerp(new THREE.Color(p.sky.cloud), smooth(0, 6, up)).toArray(tints, j * 3);
+    }
+    const m = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(at, 3)).setAttribute('color', new THREE.BufferAttribute(tints, 3)), new THREE.PointsMaterial({ size: 17, alphaMap: soft, vertexColors: true, transparent: true, opacity: 0.42, depthWrite: false, fog: false }));
     const a = (i / 9) * Math.PI * 2;
     m.position.set(Math.cos(a) * (150 + rand() * 60), 58 + rand() * 32, Math.sin(a) * (150 + rand() * 60));
     m.renderOrder = -1;
@@ -721,7 +819,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     root.add(m);
     return m;
   });
-  let nextRing = 0, bridgeAge = -1, fireSize = 0, leap = 4;
+  let nextRing = 0, bridgeAge = -1, fireSize = 0, fuel = 1, leap = 4;
   const ripple = (x: number, z: number, big = 1) => {
     const m = rings[nextRing++ % rings.length];
     m.position.set(x, 0.05, z);
@@ -730,6 +828,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   };
 
   people.forEach((w) => shadows.add(w.who.group, 0.95));
+  const shelters = people.map((w, i) => { const m = umbrella(['#d9604a', '#3f9a98', '#e8b84a'][(i + p.id.length) % 3]); m.position.set(0.1, w.look.doing === 'knit' ? 1.75 : 2.05, 0); w.who.group.add(m); return m; });
   animals.forEach((a) => shadows.add(a.rig.group, a.tall * 0.6, a.tall * 1.3));
   return {
     /** Grounds someone from outside, like the player. */
@@ -739,6 +838,8 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       light = on;
       lastX = Infinity;
       air.uReach.value = on ? 30 : 62;
+      air.uFine.value = on ? 0 : 1;
+      for (const f of fields) if (f.rich) f.mesh.visible = !on;
       sun.shadow.mapSize.setScalar(on ? 1024 : 2048);
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
@@ -751,17 +852,41 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       for (const who of [...people.map((w) => w.who.group), ...animals.map((a) => a.rig.group), ...(swimmer ? [swimmer.group] : [])]) castsShadow(who, !on);
     },
     place: p, trunks, sticks, people, ripple,
+    /** Before each frame: plants what the camera can see, then draws what the water mirrors. Grass, mist and specks are left out: nobody misses them in a rippled picture. */
+    prepare(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+      const { x, z } = air.uFoot.value;
+      camera.getWorldDirection(facing).setY(0).normalize();
+      if (Math.hypot(x - lastX, z - lastZ) > 3 || facing.dot(faced) < 0.96) {
+        lastX = x;
+        lastZ = z;
+        faced.copy(facing);
+        for (const f of fields) refill(f, x, z, air.uReach.value + 3, { x: camera.position.x, z: camera.position.z, dx: facing.x, dz: facing.z });
+      }
+      if (light) return;
+      const skip = [...fields.filter((f) => f.reach !== CROWN).map((f) => f.mesh), ...lake.sheets, ...haze, motes, ...shoal.map((s) => s.m)].filter((o) => o.visible);
+      for (const o of skip) o.visible = false;
+      camera.updateMatrixWorld();
+      lake.mirror.updateMatrixWorld();
+      reflect.call(lake.mirror, renderer, scene, camera);
+      for (const o of skip) o.visible = true;
+    },
     mendBridge() { bridgeAge = 0; },
     lightFire() { fire.visible = true; },
+    /** How well the fire burns: 1 on a dry day, 0 when the rain has put it out. */
+    feed(k: number) { fuel = k; },
+    stage: { p, fog: scene.fog as THREE.Fog, sun, hemi, dome: dome.material, lake: lake.mirror.material, puffs: clouds, cover: 0 } as unknown as Stage,
+    radio: radioSet,
     chat(name: string) { const w = people.find((q) => q.name === name); if (w) w.chat = 5; },
     dispose() {
       scene.remove(root);
       root.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); });
       sun.shadow.map?.dispose();
+      lake.mirror.getRenderTarget().dispose();
     },
     update(dt: number, player: THREE.Vector3) {
       const t = (time.value += dt);
       dome.position.copy(player);
+      air.uFoot.value.copy(player);
       // Snap the shadow area to whole steps so shadow edges do not crawl while walking.
       const snap = light ? 6 : 2, sx = Math.round(player.x / snap) * snap, sz = Math.round(player.z / snap) * snap;
       if (sx !== sun.target.position.x || sz !== sun.target.position.z || lastX === Infinity) {
@@ -769,23 +894,13 @@ export function createWorld(scene: THREE.Scene, p: Place) {
         sun.position.copy(sun.target.position).addScaledVector(sunDir, 65);
         sun.shadow.needsUpdate = true;
       }
-      if (Math.hypot(player.x - lastX, player.z - lastZ) > 3) {
-        lastX = player.x;
-        lastZ = player.z;
-        for (const f of fields) refill(f, lastX, lastZ, air.uReach.value + 3);
-      }
       shadows.update();
+      const wet = air.uRain.value > 0.12;
+      for (const m of shelters) if (m.visible !== wet) m.visible = wet;
       if (fire.visible) {
-        fireSize = Math.min(1, fireSize + dt * 0.8);
-        flames.forEach((f, i) => {
-          f.scale.set(1 + Math.sin(t * 9 + i) * 0.08, 1 + Math.sin(t * 11 + i * 2) * 0.13 + Math.sin(t * 17 + i) * 0.07, 1).multiplyScalar(fireSize);
-          f.rotation.y = t * (1 + i * 0.4);
-        });
-        for (let i = 0; i < 26; i++) {
-          const k = (t * (0.25 + (i % 5) * 0.05) + i / 26) % 1;
-          sparkPos.set([Math.sin(i * 7 + t) * 0.35 * k + Math.sin(i * 3) * 0.12, 0.4 + k * 3, Math.cos(i * 5 + t * 1.2) * 0.35 * k], i * 3);
-        }
-        sparks.geometry.attributes.position.needsUpdate = true;
+        fireSize += (fuel - fireSize) * (1 - Math.exp(-1.6 * dt));
+        blaze.size.value = fireSize;
+        blaze.update(t);
         glow.intensity = fireSize * (p.sky.night ? 24 : 5) * (1 + Math.sin(t * 8) * 0.07 + Math.sin(t * 13.7) * 0.07);
       }
       if (bridgeAge >= 0 && bridgeAge < 3) {

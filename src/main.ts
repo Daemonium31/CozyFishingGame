@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { Cooking, DISHES, FISH, Fishing, KINDS_FOR_BRIDGE, STICKS_FOR_FIRE, type Fish } from './rules';
+import { Cooking, DISHES, effects, FISH, Fishing, KINDS_FOR_BRIDGE, outlook, SKIES, SKY_NAMES, STICKS_FOR_FIRE, type Fish, type Sky } from './rules';
+import { band, CITIES, REGIONS, seek, STATIONS, tuned, type Region } from './stations';
+import { createWeather } from './weather';
+import { createRoad, type Road } from './road';
 import { mix, placeById, PLACES, smooth, VAN, type Place, type PlaceId } from './places';
 import { findCast, groundAt, heightAt, place, setPlace, walkable } from './terrain';
-import { build, cyl, dress, part, soft } from './art';
+import { air, build, cyl, dress, part, soft } from './art';
 import { Dog, makePlayer } from './characters';
-import { loadModels, Rig, shape } from './models';
+import { Swimmer } from './fish';
+import { loadModels, shape } from './models';
 import { castsShadow, createWorld } from './world';
 import { createSound } from './sound';
 import { BASKET_ROOM, load, stickId, store } from './save';
@@ -19,7 +24,7 @@ await new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)))
 await loadModels();
 const touch = matchMedia('(pointer: coarse)').matches;
 const canvas = $<HTMLCanvasElement>('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NeutralToneMapping;
@@ -30,10 +35,29 @@ const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, 
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.6, 1));
 composer.addPass(new OutputPass());
+// A last touch, like a photographer's: deeper shadows, warmer lights, quiet corners.
+composer.addPass(new ShaderPass({
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(.3, .59, .11));
+      c = mix(vec3(l), c, 1.1);
+      c = mix(c, c * c * (3. - 2. * c), .28);
+      c += mix(vec3(-.012, -.004, .02), vec3(.022, .008, -.016), smoothstep(.15, .8, l));
+      vec2 q = vUv - .5;
+      gl_FragColor = vec4(c * (1. - dot(q, q) * .34), 1.);
+    }`,
+}));
 
 const saved = load();
 setPlace(placeById(saved.at)!);
 let world = createWorld(scene, place);
+/** While you drive, there is a road instead of a campsite. */
+let road: Road | null = null;
+const forecast = saved.weather, dial = saved.radio, records = saved.records;
+const weather = createWeather(scene, matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ---------- You and Biscuit ----------
 const you = makePlayer(), player = you.group, dog = new Dog();
@@ -62,25 +86,24 @@ const lineGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Bu
 const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#fff4de', transparent: true, opacity: 0.8 }));
 line.frustumCulled = false;
 scene.add(line);
-const trophies = new Map(FISH.map((f) => {
-  const rig = new Rig(f.model, 0.8, f.paint, 'z');
-  rig.play('Swimming_Normal');
-  return [f.id, rig] as const;
-}));
+const trophies = new Map(FISH.map((f) => [f.id, new Swimmer(f)] as const));
 /** Little portraits for the logbook, taken from the same models. */
 const portraits = new Map<string, string>();
 {
   const studio = new THREE.WebGLRenderer({ alpha: true, antialias: true }), set = new THREE.Scene(), lens = new THREE.PerspectiveCamera(19, 1.5, 0.1, 9);
-  studio.setSize(240, 160);
-  const key = new THREE.DirectionalLight('#fff4e0', 2.6);
+  studio.setSize(360, 240);
+  const key = new THREE.DirectionalLight('#fff4e0', 1.9);
   key.position.set(3, 4, 3);
-  set.add(new THREE.HemisphereLight('#ffffff', '#c9b8a0', 2.2), key);
+  set.add(new THREE.HemisphereLight('#ffffff', '#c9b8a0', 1.5), key);
   for (const [id, rig] of trophies) {
     set.add(rig.group);
     rig.update(0.3);
-    const b = new THREE.Box3().setFromObject(rig.group, true), c = b.getCenter(new THREE.Vector3());
-    lens.position.set(c.x + 2.35, c.y + 0.45, c.z + 1.15);
+    const b = new THREE.Box3().setFromObject(rig.group, true), c = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3());
+    lens.position.set(c.x + 3, c.y + 0.35, c.z + 0.75);
     lens.lookAt(c);
+    // Fill the frame, whether it is long like an eel or tall like an idol.
+    lens.fov = THREE.MathUtils.radToDeg(2 * Math.atan((Math.max(size.y, size.z / 1.5) * 0.54) / 3.1));
+    lens.updateProjectionMatrix();
     studio.render(set, lens);
     portraits.set(id, studio.domElement.toDataURL());
     set.remove(rig.group);
@@ -97,7 +120,7 @@ const pan = build([
 ]);
 pan.visible = false;
 const STEAM = 12, steamGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(STEAM * 3), 3));
-const steam = new THREE.Points(steamGeo, new THREE.PointsMaterial({ color: '#fff6ea', size: 0.42, map: soft, alphaMap: soft, transparent: true, opacity: 0.3, depthWrite: false }));
+const steam = new THREE.Points(steamGeo, new THREE.PointsMaterial({ color: '#fff6ea', size: 0.42, alphaMap: soft, transparent: true, opacity: 0.3, depthWrite: false }));
 steam.frustumCulled = false;
 pan.add(steam);
 scene.add(pan);
@@ -106,6 +129,7 @@ const browning = dress(new THREE.MeshLambertMaterial({ vertexColors: true, flatS
 // ---------- State ----------
 interface Seat { x: number; z: number; heading: number; yaw: number; pitch: number; dist: number; lift: number; text: string }
 const fishing = new Fishing(), cooking = new Cooking();
+fishing.weather = forecast;
 const basket = new Map(Object.entries(saved.basket)), cooked = new Set(saved.cooked);
 const found = new Set(saved.found);
 const places = new Set(saved.places), friends = new Set(saved.friends), sticks = new Set(saved.sticks), fires = new Set(saved.fires);
@@ -114,15 +138,20 @@ const target = new THREE.Vector3();
 const tip = new THREE.Vector3(), prev = new THREE.Vector3(), look = new THREE.Vector3(), eye = new THREE.Vector3();
 let heading = -Math.PI / 2, yaw = Math.PI / 2 - 0.35, pitch = 0.3, dist = 6.5;
 let playing = false, holding = false, bridgeOpen = false, travelling = false;
-const save = () => store({ at: place.id, found: [...found], places: [...places], friends: [...friends], sticks: [...sticks], fires: [...fires], basket: Object.fromEntries(basket), cooked: [...cooked], light: chosen });
+const save = () => store({ at: place.id, found: [...found], places: [...places], friends: [...friends], sticks: [...sticks], fires: [...fires], basket: Object.fromEntries(basket), cooked: [...cooked], light: chosen, inside, records, weather: forecast, radio: dial });
 const sticksHere = () => place.sticks.filter((_, i) => sticks.has(stickId(place.id, i))).length;
 const fishOf = (p: Place) => FISH.filter((f) => p.waters.some((w) => w.kind === f.water));
 let seat: Seat | null = null;
+/** The storm has put out the fire at this campsite. */
+let doused = false, nextSky = 60;
 /** Light graphics, for phones and older laptops. */
 let chosen = saved.light, light = chosen ?? touch;
 let glow = !light, ratio = 1;
+/** Seeing through your own eyes. Photo mode always steps outside. */
+let inside = saved.inside;
+const throughEyes = () => inside && playing && !studio;
 let step01 = 0, clock = 0, message = '', messageUntil = 0;
-let trophy: Rig | null = null, trophyUntil = 0, heartAge = 9;
+let trophy: Swimmer | null = null, trophyUntil = 0, heartAge = 9;
 let sound: ReturnType<typeof createSound> | null = null;
 
 const say = (text: string, seconds = 3.5) => { message = text; messageUntil = clock + seconds; };
@@ -134,6 +163,7 @@ interface Thing { x: number; z: number; reach: number; label: () => string | nul
 function sit(s: Seat) {
   seat = s;
   fishing.cancel();
+  if (inside) { yaw = s.heading + Math.PI; pitch = 0.12; }
   if (s.text) say(s.text, 6);
 }
 const sitByFire = (text: string) => sit({ x: 0, z: 2.4, heading: Math.PI, yaw: 0.75, pitch: 0.2, dist: 5, lift: 0.14, text });
@@ -147,9 +177,18 @@ function talk({ name, lines, x, z }: Place['locals'][number]) {
   chats.set(name, n + 1);
   if (!friends.has(name)) { friends.add(name); save(); sound?.discover(); } else sound?.talk();
   world.chat(name);
-  say(`${name}: ${lines[n % lines.length]}`, 8);
+  const remark = SKY_TALK[forecast.sky];
+  // Every other time they would rather talk about the weather, like anyone.
+  say(`${name}: ${remark && n % 2 ? remark[(n >> 1) % remark.length] : lines[(remark ? n >> 1 : n) % lines.length]}`, 8);
 }
 const chats = new Map<string, number>();
+const SKY_TALK: Partial<Record<Sky, string[]>> = {
+  rain: ['Rain on a tent is the best music there is.', 'Look at the rings on the water. The fish love this.'],
+  storm: ['Quite a show tonight! Your fire will be fine again once it passes.', 'Something big and purple swims in the lagoon on nights like this, they say.'],
+  fog: ['I heard you before I saw you! The shy ones come close in fog.', 'If you get lost, walk towards the smell of dinner.'],
+  snow: ['Mind your step, it is deeper than it looks.', 'The fish are sleepy when it snows. Give them time.'],
+  cloudy: ['Grey sky, good fishing. That is what my grandmother said.'],
+};
 
 function thingsHere(): Thing[] {
   const p = place;
@@ -167,16 +206,26 @@ function thingsHere(): Thing[] {
     })),
     {
       x: 0, z: 0, reach: 3.4,
-      label: () => (fires.has(p.id) ? 'Cook something' : sticksHere() < STICKS_FOR_FIRE ? null : 'Light the campfire'),
+      label: () => (doused ? (effects(forecast).cook ? 'Light the fire again' : 'Look at the soaked campfire') : fires.has(p.id) ? 'Cook something' : sticksHere() < STICKS_FOR_FIRE ? null : 'Light the campfire'),
       use: () => {
-        if (fires.has(p.id)) return openKitchen(); fires.add(p.id); save(); world.lightFire(); sound?.discover(); say('The fire catches. The log looks comfortable.', 5); },
+        if (doused) {
+          if (!effects(forecast).cook) return say('Too wet to light. The storm will pass, or you can ask the sky for better weather.', 5);
+          doused = false;
+          sound?.discover();
+          return say('It takes a little coaxing, then it catches.', 4);
+        }
+        if (fires.has(p.id)) return openKitchen();
+        fires.add(p.id);
+        if (!effects(forecast).cook) { save(); world.lightFire(); doused = true; return say('The sticks are stacked and ready. They will burn once the storm has passed.', 6); }
+        save(); world.lightFire(); sound?.discover(); say('The fire catches. The log looks comfortable.', 5); },
     },
     {
       x: 0, z: 2.5, reach: 2.6,
-      label: () => (fires.has(p.id) ? 'Sit by the fire' : null),
+      label: () => (fires.has(p.id) ? (doused ? 'Sit on the log' : 'Sit by the fire') : null),
       use: () => sitByFire('Stay as long as you like.'),
     },
-    { x: VAN.x, z: VAN.z, reach: 3.7, label: () => 'Take the van somewhere', use: openMap },
+    { x: VAN.x, z: VAN.z, reach: 3.7, label: () => 'Drive the van somewhere', use: openMap },
+    { x: world.radio.position.x, z: world.radio.position.z, reach: 1.9, label: () => (dial.on ? 'Tune the radio' : 'Turn on the radio'), use: () => { dial.on = true; openRadio(); } },
     ...p.locals.map((l): Thing => ({ x: l.x, z: l.z, reach: 2.8, label: () => `Talk to ${l.name}`, use: () => talk(l) })),
     ...p.spots.map((s): Thing => ({
       x: s.x, z: s.z, reach: s.kind === 'bench' ? 2.6 : 4.5, label: () => s.label,
@@ -196,7 +245,7 @@ function pet() {
   if (!friends.has('Biscuit')) { friends.add('Biscuit'); save(); }
   sound?.bark();
   heartAge = 0;
-  say('Biscuit leans against your leg.');
+  say(forecast.sky === 'storm' ? 'Biscuit hides under your coat. Only the tail sticks out.' : forecast.sky === 'snow' ? 'Biscuit has a snowflake on the nose.' : 'Biscuit leans against your leg.');
 }
 function nearest() {
   let best: Thing | null = null, bestD = Infinity;
@@ -214,7 +263,7 @@ function press() {
   if (cooking.fish) serve();
 }
 function castLine() {
-  if (fishing.phase !== 'idle' || seat || studio) return;
+  if (fishing.phase !== 'idle' || seat || studio || road) return;
   const spot = findCast(player.position.x, player.position.z, heading);
   if (!spot) return say('Walk to the edge of the water to cast.');
   hideCard();
@@ -227,12 +276,16 @@ function onCaught(fish: Fish) {
   const isNew = !found.has(fish.id);
   found.add(fish.id);
   basket.set(fish.id, Math.min(BASKET_ROOM, (basket.get(fish.id) ?? 0) + 1));
+  const long = fishing.length, best = long > (records[fish.id] ?? 0);
+  if (best) records[fish.id] = long;
   save();
   sound?.caught();
   trophy = trophies.get(fish.id)!;
   trophy.group.visible = true;
+  // Close to its true size, with small ones helped a little so you can see them.
+  trophy.group.scale.setScalar(0.98 * Math.sqrt(long / 85));
   trophyUntil = clock + 4;
-  showCard(fish, fish.name, isNew ? 'New in your logbook' : '', fish.note);
+  showCard(fish, fish.name, `${long} cm. ${isNew ? 'New in your logbook!' : best ? 'Your longest yet!' : ''}`, fish.note);
   if (place.bridge && !bridgeOpen && found.size >= KINDS_FOR_BRIDGE) {
     bridgeOpen = true;
     world.mendBridge();
@@ -245,7 +298,7 @@ function showCard(fish: Fish, title: string, news: string, note: string) {
 }
 function hideCard() {
   $('card').hidden = true;
-  if (trophy) trophy.group.visible = false;
+  if (trophy) { trophy.group.visible = false; trophy.group.scale.setScalar(1); }
   trophy = null;
 }
 
@@ -261,7 +314,7 @@ function openKitchen() {
   kitchen.showModal();
 }
 /** Dresses a fish for the pan, or puts its own colours back. */
-const inPan = (rig: Rig, on: boolean) => rig.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.userData.own ??= m.material; m.material = on ? browning : m.userData.own; } });
+const inPan = (rig: Swimmer, on: boolean) => rig.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.userData.own ??= m.material; m.material = on ? browning : m.userData.own; } });
 function cook(id: string) {
   const fish = FISH.find((f) => f.id === id);
   if (!fish || !basket.get(id)) return;
@@ -275,7 +328,7 @@ function cook(id: string) {
   // On its side, a little flattened, in the middle of the pan
   group.position.set(0.17, y + 0.09, 0.68);
   group.rotation.set(0, 0.6, Math.PI / 2);
-  group.scale.set(0.36, 0.56, 0.56);
+  group.scale.set(0.3, 0.44, 0.44);
 }
 /** Takes the pan away. The fish only leaves the basket once the dish is served. */
 function clearPan() {
@@ -318,6 +371,7 @@ function toggleStudio() {
   if (studio) {
     studio = null;
     player.visible = true;
+    if (inside) heading = yaw + Math.PI;
   } else {
     if (cooking.fish) clearPan();
     if (fishing.phase !== 'idle') fishing.cancel();
@@ -327,7 +381,9 @@ function toggleStudio() {
   }
   $('hud').classList.toggle('photo', !!studio);
   $('studio').hidden = !studio;
+  if (studio && inside) pitch = Math.max(0.12, Math.min(pitch, 0.5));
   showStudio();
+  resize();
 }
 function showStudio() {
   const { filter, pose } = studio ?? { filter: 0, pose: 0 };
@@ -388,14 +444,15 @@ function takePhoto() {
 }
 
 // ---------- Logbook ----------
+const WHEN: Record<Sky, string> = { clear: 'sunshine', cloudy: 'clouds', rain: 'rain', storm: 'a storm', fog: 'fog', snow: 'snow' };
 function toggleBook() {
   const book = $<HTMLDialogElement>('book');
   if (book.open) return book.close();
   release();
   const line = (all: string[], have: Set<string>, unknown: string) => all.map((n) => (have.has(n) ? `<li>${n}</li>` : `<li class="unknown">${unknown}</li>`)).join('');
   $('pages').innerHTML = PLACES.map((p) => `<section><h3>${p.name} <small>${p.country}</small></h3><div class="fish">${fishOf(p).map((f) => (found.has(f.id)
-    ? `<div><img src="${portraits.get(f.id)}" alt=""><strong>${f.name}</strong><small>${f.note}</small>${cooked.has(f.id) ? `<small class="dish">Cooked: ${DISHES[f.id].name}</small>` : ''}</div>`
-    : `<div class="unknown"><img src="${portraits.get(f.id)}" alt=""><strong>Not met yet</strong><small>Lives in the ${f.water}.</small></div>`)).join('')}</div>
+    ? `<div><img src="${portraits.get(f.id)}" alt=""><strong>${f.name}</strong><small><i>${f.latin}</i></small><small>${f.note}</small>${records[f.id] ? `<small>Longest: ${records[f.id]} cm</small>` : ''}${cooked.has(f.id) ? `<small class="dish">Cooked: ${DISHES[f.id].name}</small>` : ''}</div>`
+    : `<div class="unknown"><img src="${portraits.get(f.id)}" alt=""><strong>Not met yet</strong><small>Lives in the ${f.water}.${f.when ? ` Comes with ${f.when.map((w) => WHEN[w]).join(' or ')}.` : ''}</small></div>`)).join('')}</div>
     <div class="lists"><div><h4>Found</h4><ul>${line(p.spots.map((s) => s.name), places, 'Somewhere to find')}</ul></div><div><h4>Friends</h4><ul>${line([...p.locals.map((l) => l.name), ...(p.id === 'home' ? ['Biscuit'] : [])], friends, 'Someone to meet')}</ul></div></div></section>`).join('');
   book.showModal();
   // Focus lands on Close at the very end, which would open the book on its last page.
@@ -406,11 +463,11 @@ function toggleBook() {
 function openMap() {
   const map = $<HTMLDialogElement>('map');
   if (map.open) return map.close();
-  if (travelling) return;
+  if (travelling || road) return;
   release();
   $('trips').innerHTML = PLACES.map((p) => {
     const here = p.id === place.id, fish = fishOf(p), n = fish.filter((f) => found.has(f.id)).length;
-    return `<button type="button" data-place="${p.id}" ${here ? 'disabled' : ''} style="background:linear-gradient(${p.sky.zenith},${p.sky.haze} 58%,${p.water.shallow} 58%,${p.water.deep})"><span><strong>${p.name}</strong><small>${here ? 'You are here' : p.country}</small>${p.blurb}<small>${n} of ${fish.length} fish met</small></span></button>`;
+    return `<button type="button" data-place="${p.id}" style="background:linear-gradient(${p.sky.zenith},${p.sky.haze} 58%,${p.water.shallow} 58%,${p.water.deep})"><span><strong>${p.name}</strong><small>${here ? 'You are here' : p.country}</small>${here ? 'Go for a little drive and come back.' : p.blurb}<small>${n} of ${fish.length} fish met</small></span></button>`;
   }).join('');
   map.showModal();
 }
@@ -419,6 +476,7 @@ function settle() {
   bridgeOpen = !!place.bridge && (!place.bridge.locked || found.size >= KINDS_FOR_BRIDGE);
   if (bridgeOpen) world.mendBridge();
   if (fires.has(place.id)) world.lightFire();
+  doused = fires.has(place.id) && !effects(forecast).cook;
   place.sticks.forEach((_, i) => { if (sticks.has(stickId(place.id, i))) world.sticks[i].visible = false; });
   things = thingsHere();
   world.ground(player, 0.95);
@@ -427,20 +485,60 @@ function settle() {
 }
 settle();
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-async function travel(to: PlaceId) {
-  if (travelling || to === place.id) return;
+/** Under a dark screen: whatever was there goes, and something new is built. */
+async function change(caption: string, build: () => void) {
   travelling = true;
+  const veil = $('veil');
+  veil.textContent = caption;
+  veil.classList.add('on');
+  await pause(750);
+  try {
+    build();
+    weather.update(0, forecast, (road ?? world).stage, camera, light, true);
+    step(0.02);
+    draw();
+    await pause(350);
+    slowTime = slowFrames = slowRuns = 0;
+  } finally {
+    travelling = false;
+    veil.classList.remove('on');
+  }
+}
+/** Out onto the road. `direct` leaves the drive out. */
+async function travel(to: PlaceId, direct = false) {
+  if (travelling || road) return;
   seat = null;
   clearPan();
   fishing.cancel();
   hideCard();
-  const next = placeById(to)!, veil = $('veil');
-  veil.textContent = `Driving to ${next.name}...`;
-  veil.classList.add('on');
+  release();
+  const next = placeById(to)!;
   sound?.engine();
-  await pause(750);
-  try {
+  if (direct) return arriveAt(next);
+  await change('Packing the van...', () => {
     world.dispose();
+    road = createRoad(scene, place, next);
+    road.setLight(light);
+    player.visible = rod.visible = bobber.visible = line.visible = heart.visible = false;
+    dog.rig.play('Idle_2');
+    road.body.add(dog.rig.group);
+    gaze = 0; tip01 = 0; pitch = 0.2;
+    chase.set(NaN, 0, 0);
+    $('hud').classList.add('driving');
+    message = '';
+  });
+  resize();
+}
+async function arriveAt(next: Place) {
+  sound?.park();
+  const same = next === place;
+  await change(road ? 'Parking under the trees...' : `Driving to ${next.name}...`, () => {
+    if (road) road.dispose(); else world.dispose();
+    road = null;
+    scene.add(dog.rig.group);
+    dog.rig.group.rotation.set(0, 0, 0);
+    player.visible = true;
+    $('hud').classList.remove('driving');
     setPlace(next);
     world = createWorld(scene, next);
     settle();
@@ -451,16 +549,168 @@ async function travel(to: PlaceId) {
     aim.copy(player.position);
     camera.position.copy(player.position).add(new THREE.Vector3(5, 3, 1));
     save();
-    step(0.02);
-    draw();
-    await pause(350);
-    slowTime = slowFrames = slowRuns = 0;
-    say(`${next.id === 'home' ? 'Home again' : `${next.name}, ${next.country}`}. ${next.blurb}`, 6);
-  } finally {
-    travelling = false;
-    veil.classList.remove('on');
+  });
+  resize();
+  say(same ? 'Back at camp. The kettle is still warm.' : `${next.id === 'home' ? 'Home again' : `${next.name}, ${next.country}`}. ${next.blurb}`, 6);
+}
+
+// ---------- Driving ----------
+/** Where you look, away from straight ahead. */
+let gaze = 0, tip01 = 0;
+const chase = new THREE.Vector3(NaN, 0, 0), seatAt = new THREE.Vector3();
+function honk() { sound?.horn(); if (Math.random() < 0.5) setTimeout(() => sound?.bark(), 500); }
+function stepRoad(r: Road, dt: number) {
+  const paused = busy() || !!studio;
+  let steerX = stick.x, gas = stick.y;
+  for (const k of keys) { steerX += MOVE[k][0]; gas += MOVE[k][1]; }
+  steerX = paused ? 0 : THREE.MathUtils.clamp(steerX, -1, 1);
+  gas = paused ? 0 : THREE.MathUtils.clamp(gas, -1, 1);
+  const { grip } = effects(forecast), d = r.drive, was = r.place, covered = r.stage.cover;
+  // A dark day calls for headlights.
+  const gloom = Math.max(weather.now.dark, weather.now.fog * 0.8, weather.now.grey * 0.35);
+  if (r.update(paused ? 0 : dt, gas, steerX, covered > 0.5 ? 1 : grip, inside, gloom)) { sound?.bump(); say('A soft bump. The van does not mind.', 2.5); }
+  if (r.place !== was && r.to !== r.from) say(`${r.to.id === 'home' ? 'Welcome home' : `Welcome to ${r.to.country}`}. ${r.place.id === 'japan' || r.place.id === 'scotland' ? 'They drive on the left here.' : 'They drive on the right here.'}`, 6);
+  const g = dog.rig.group;
+  g.position.set(-0.42, 0.72, 0.42);
+  g.rotation.set(0, inside ? 0.25 + Math.sin(clock * 0.5) * 0.35 : -1.25, 0);
+  if (!inside) g.position.set(-0.62, 0.92, 0.55);
+  dog.rig.update(dt);
+  if (!drag) gaze *= Math.exp(-1.2 * dt * Math.min(1, d.speed / 4));
+  r.body.updateMatrixWorld(true);
+  air.uBare.value = 0;
+  if (inside) {
+    r.seat.getWorldPosition(seatAt);
+    camera.position.copy(seatAt);
+    const a = d.heading + gaze + (d.heading - camYaw(d.heading)) * 0.2, down = 0.1 + tip01;
+    camera.lookAt(aim.set(seatAt.x + Math.sin(a) * 5, seatAt.y - down * 5 - Math.sin(r.body.rotation.x) * 5, seatAt.z + Math.cos(a) * 5));
+  } else {
+    const a = camYaw(d.heading) + gaze, far = 7.6, body = r.body.position, tight = r.stage.cover;
+    eye.set(body.x - Math.sin(a) * far, body.y + 2.9 + tip01 * 7 - tight * 0.4, body.z - Math.cos(a) * far);
+    eye.y = Math.max(eye.y, body.y + 0.8);
+    if (tight > 0.05) { eye.x = body.x - Math.sin(a) * far * 0.8; }
+    if (Number.isNaN(chase.x)) chase.copy(eye); else chase.lerp(eye, damp(12, dt));
+    camera.position.copy(chase);
+    camera.lookAt(aim.set(body.x + Math.sin(d.heading) * 3, body.y + 1.5, body.z + Math.cos(d.heading) * 3));
+  }
+  if (!paused && r.left <= 0) void arriveAt(r.to);
+  sound?.drive(paused ? 0 : d.speed, Math.max(0, gas), d.onGrass ? 1 : 0, Math.min(1, d.slide));
+  const sea = r.place.id === 'home' ? 0 : 0.35;
+  sound?.update(dt, clock, sea * (1 - covered), 0, 0, r.place.sound, { wind: forecast.wind * (1 - covered) + d.speed * 0.012, rain: weather.now.rain * (1 - covered * 0.9) }, dial, 1);
+  setText($('goal'), `${r.to === r.from ? 'A little round trip' : `On the way to ${r.to.name}`}. ${Math.ceil(r.left / 10) * 10} m to go.`);
+  setText($('speed'), String(Math.round(d.speed * 3.6)));
+  setText($('on-air'), dial.on ? onAir() : 'Radio off');
+  setText($('prompt'), clock < messageUntil ? message : d.speed < 1 && !paused ? (touch ? 'Push the stick up to drive' : 'W  Drive     A  D  Steer     Space  Horn') : grip < 0.7 && Math.abs(steerX) > 0.5 && d.speed > 11 ? 'Easy now, the road is slippery.' : '');
+}
+/** The chase camera swings round a little later than the van. */
+let trail = 0;
+const camYaw = (h: number) => (trail = Math.abs(h - trail) > 1.5 ? h : trail + (h - trail) * damp(3.2, lastDt));
+
+// ---------- Weather ----------
+function showWeather() {
+  $('skies').innerHTML = SKIES.map((s) => `<label><input type="radio" name="sky" value="${s}" ${s === forecast.sky ? 'checked' : ''}><span>${SKY_NAMES[s]}</span></label>`).join('');
+  $<HTMLInputElement>('strength').value = String(forecast.strength);
+  $<HTMLInputElement>('wind').value = String(forecast.wind);
+  $<HTMLInputElement>('auto').checked = forecast.auto;
+  showOutlook();
+}
+function showOutlook() {
+  const shy = fishOf(place).filter((f) => f.when?.includes(forecast.sky) && !found.has(f.id)).length;
+  $<HTMLInputElement>('strength').disabled = forecast.sky === 'clear';
+  $('outlook').innerHTML = [...outlook(forecast), ...(shy ? ['Someone new swims here in this weather.'] : [])].map((t) => `<li>${t}</li>`).join('');
+}
+function openWeather() {
+  const d = $<HTMLDialogElement>('sky');
+  if (d.open) return d.close();
+  if (travelling) return;
+  release();
+  showWeather();
+  d.showModal();
+}
+/** What happens when the weather turns, whoever turned it. */
+function weatherTurned() {
+  if (road || !fires.has(place.id)) return;
+  if (!effects(forecast).cook && !doused) {
+    doused = true;
+    if (cooking.fish) clearPan();
+    say('The rain puts the fire out with a long hiss.', 5);
+    sound?.sizzle();
   }
 }
+$('sky').addEventListener('input', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.name === 'sky') { forecast.sky = t.value as Sky; forecast.auto = false; $<HTMLInputElement>('auto').checked = false; }
+  else if (t.id === 'auto') { forecast.auto = t.checked; nextSky = 45; }
+  else if (t.id === 'strength') forecast.strength = Number(t.value);
+  else if (t.id === 'wind') forecast.wind = Number(t.value);
+  showOutlook();
+  weatherTurned();
+  save();
+});
+function drift(dt: number) {
+  if (!forecast.auto || (nextSky -= dt) > 0) return;
+  nextSky = 80 + Math.random() * 80;
+  // Snow only where it belongs, and nothing changes in the middle of a catch.
+  const cold = (road?.place ?? place).id !== 'philippines', likely: Sky[] = ['clear', 'clear', 'cloudy', 'rain', 'rain', 'storm', 'fog', ...(cold ? ['snow' as Sky] : [])];
+  if (fishing.phase !== 'idle' || cooking.fish) { nextSky = 5; return; }
+  const next = likely.filter((s) => s !== forecast.sky);
+  forecast.sky = next[Math.floor(Math.random() * next.length)];
+  forecast.strength = 0.3 + Math.random() * 0.7;
+  forecast.wind = forecast.sky === 'storm' ? 0.8 : 0.1 + Math.random() * 0.6;
+  say({ clear: 'The sun comes out.', cloudy: 'Clouds drift in.', rain: 'It begins to rain.', storm: 'Thunder, somewhere behind the hills.', fog: 'Fog rolls in.', snow: 'The first snowflakes.' }[forecast.sky], 4);
+  weatherTurned();
+  save();
+}
+
+// ---------- Radio ----------
+const onAir = () => { const { station: s, clear } = tuned(dial); return clear > 0.55 ? `${s.fm.toFixed(2)} ${s.name}` : `${dial.fm.toFixed(2)} FM, only static`; };
+let radioShown = 0;
+function showRadio() {
+  const { station: s, clear } = tuned(dial), [low, high] = band(dial.region), at = (fm: number) => ((fm - low) / (high - low)) * 100, live = sound?.live() ?? 'none', own = `the game plays its own song: ${sound?.title(s) ?? ''}`;
+  $<HTMLInputElement>('tune').min = String(low);
+  $<HTMLInputElement>('tune').max = String(high);
+  $<HTMLInputElement>('live').checked = dial.live;
+  setText($('fm'), dial.fm.toFixed(2));
+  $('needle').style.left = `${at(dial.fm)}%`;
+  $<HTMLInputElement>('tune').value = String(dial.fm);
+  $<HTMLInputElement>('tune').setAttribute('aria-valuetext', `${dial.fm.toFixed(2)} FM`);
+  $<HTMLInputElement>('volume').value = String(dial.volume);
+  setText($('station'), !dial.on ? 'The radio is off' : clear > 0.55 ? s.name : clear ? 'Almost there...' : 'Static');
+  setText($('song'), !dial.on ? 'Turn it on to listen.' : clear > 0.55 ? `${s.kind}. ${!dial.live ? `Live is off, so ${own}` : live === 'on' ? 'You are hearing the real broadcast.' : live === 'joining' ? 'Calling the station...' : live === 'blocked' ? `This page may not reach live radio, so ${own}` : live === 'failed' ? `The broadcast does not answer, so ${own}` : `No live stream found, so ${own}`}` : clear ? 'Something is hiding in the noise. Turn a little further.' : 'Turn the dial until you hear music.');
+  $('radio-on').setAttribute('aria-pressed', String(dial.on));
+  setText($('radio-on'), dial.on ? 'Turn off' : 'Turn on');
+  for (const b of $('regions').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.region === dial.region));
+  const list = STATIONS.filter((q) => q.region === dial.region);
+  if ($('presets').dataset.region !== dial.region) {
+    $('presets').dataset.region = dial.region;
+    $('presets').innerHTML = list.map((q) => `<button type="button" data-fm="${q.fm}"><strong>${q.fm.toFixed(2)}</strong> ${q.name}</button>`).join('');
+    $('marks').innerHTML = Array.from({ length: Math.floor((high - low) / 4) + 1 }, (_, i) => Math.ceil(low) + i * 4).map((n) => `<b style="left:${at(n)}%">${n}</b>`).join('') + list.map((q) => `<i style="left:${at(q.fm)}%"></i>`).join('');
+  }
+}
+function openRadio() {
+  const d = $<HTMLDialogElement>('radio');
+  if (d.open) return d.close();
+  if (travelling) return;
+  release();
+  showRadio();
+  d.showModal();
+  $('tune').focus();
+}
+function tuneTo(fm: number) { dial.fm = Math.round(THREE.MathUtils.clamp(fm, ...band(dial.region)) * 20) / 20; dial.on = true; showRadio(); save(); }
+const regionButtons = (list: readonly Region[]) => list.map((r) => `<button type="button" data-region="${r}">${r}</button>`).join('');
+$('regions').innerHTML = `<span>Indonesia</span>${regionButtons(CITIES)}<span>Abroad</span>${regionButtons(REGIONS.slice(CITIES.length))}`;
+$('radio').addEventListener('click', (e) => {
+  const b = (e.target as Element).closest('button');
+  if (!b) return;
+  if (b.dataset.region) { dial.region = b.dataset.region as Region; const [low, high] = band(dial.region); tuneTo(dial.fm < low || dial.fm > high ? seek(dial.region, low, 1) : dial.fm); }
+  if (b.dataset.fm || b.id === 'radio-on') sound?.retryLive();
+  if (b.dataset.fm) tuneTo(Number(b.dataset.fm));
+  if (b.id === 'seek-down') tuneTo(seek(dial.region, dial.fm, -1));
+  if (b.id === 'seek-up') tuneTo(seek(dial.region, dial.fm, 1));
+  if (b.id === 'radio-on') { dial.on = !dial.on; showRadio(); save(); }
+});
+$('tune').addEventListener('input', (e) => tuneTo(Number((e.target as HTMLInputElement).value)));
+$('live').addEventListener('change', (e) => { dial.live = (e.target as HTMLInputElement).checked; sound?.retryLive(); showRadio(); save(); });
+$('volume').addEventListener('input', (e) => { dial.volume = Number((e.target as HTMLInputElement).value); save(); });
 
 function goal() {
   const p = place, mine = fishOf(p), met = mine.filter((f) => found.has(f.id)).length, wood = sticksHere();
@@ -473,7 +723,9 @@ function goal() {
   if (!places.has(bench.name)) return p.id === 'home' ? 'The bridge is mended. Follow the path east, up the hill.' : 'Follow the path up the hill. There is a bench with a view.';
   if (PLACES.every((q) => q.id === 'home' || !fishOf(q).some((f) => found.has(f.id)))) return 'The camper van can take you abroad. Pick a place when you feel like it.';
   if (p.spots.some((s) => !places.has(s.name))) return 'There is something quiet hidden here. Wander a little.';
-  if (met < mine.length) return `${mine.length - met} kinds of fish left to meet here. No hurry.`;
+  const shy = mine.filter((f) => !found.has(f.id) && f.when);
+  if (met < mine.length - shy.length) { const n = mine.length - met; return `${n} ${n === 1 ? 'kind' : 'kinds'} of fish left to meet here. No hurry.`; }
+  if (shy.length) { const f = shy[0]; return f.when!.includes(forecast.sky) ? `Good weather for a shy one. Try the ${f.water}.` : `Someone in the ${f.water} only comes with ${f.when!.map((w) => WHEN[w]).join(' or ')}. You can choose the weather.`; }
   if (found.size < FISH.length) return 'You know everyone here. The van is ready when you are.';
   return 'You have met everyone, everywhere. The fire is still warm.';
 }
@@ -487,11 +739,11 @@ function moveStick(x: number, y: number) {
   stick.y = y / d;
   $('knob').style.transform = `translate(${stick.x * 36}px, ${stick.y * -36}px)`;
 }
-function release() { keys.clear(); holding = false; drag = null; moveStick(0, 0); }
-const busy = () => $<HTMLDialogElement>('book').open || $<HTMLDialogElement>('map').open || $<HTMLDialogElement>('kitchen').open || $<HTMLDialogElement>('shot').open || travelling;
+function release() { if (document.pointerLockElement) document.exitPointerLock(); keys.clear(); holding = false; drag = null; moveStick(0, 0); }
+const busy = () => $<HTMLDialogElement>('book').open || $<HTMLDialogElement>('map').open || $<HTMLDialogElement>('kitchen').open || $<HTMLDialogElement>('shot').open || $<HTMLDialogElement>('sky').open || $<HTMLDialogElement>('radio').open || travelling;
 /** What E does, and what tapping the prompt does. */
 function act() {
-  if (busy() || studio) return;
+  if (busy() || studio || road) return;
   if (cooking.fish) serve();
   else if (seat) seat = null;
   else if (fishing.phase === 'bite') { fishing.hook(); hideCard(); }
@@ -513,17 +765,31 @@ const MOVE: Record<string, [number, number]> = {
 };
 canvas.addEventListener('pointerdown', (e) => {
   if (!playing || drag || travelling) return;
-  canvas.setPointerCapture(e.pointerId);
+  // Holding the pointer fails while the browser is still deciding about the lock, so it is one or the other.
+  if (e.pointerType === 'mouse' && throughEyes() && !road) grabMouse(); else canvas.setPointerCapture(e.pointerId);
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: fishing.phase !== 'idle' };
   if (e.button === 0) press();
 });
+/** In first person the mouse looks around by itself. Where a browser refuses, dragging still works. */
+function grabMouse() {
+  if (!throughEyes() || document.pointerLockElement) return;
+  const dragInstead = () => { if (drag) canvas.setPointerCapture(drag.id); };
+  try { Promise.resolve(canvas.requestPointerLock()).catch(dragInstead); } catch { dragInstead(); }
+}
+const lowest = () => (throughEyes() ? -1.25 : 0.02), steepest = () => (throughEyes() ? 1.05 : 1.1);
 canvas.addEventListener('pointermove', (e) => {
+  if (document.pointerLockElement === canvas) {
+    yaw -= e.movementX * 0.0024;
+    pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.0022, lowest(), steepest());
+    return;
+  }
   if (drag?.id !== e.pointerId || fishing.phase === 'reeling') return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 6) return;
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: true };
+  if (road) { gaze = THREE.MathUtils.clamp(gaze - dx * 0.005, -2.6, 2.6); tip01 = THREE.MathUtils.clamp(tip01 + dy * 0.003, -0.25, 0.6); return; }
   yaw -= dx * 0.005;
-  pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, 0.02, 1.1);
+  pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, lowest(), steepest());
 });
 canvas.addEventListener('pointerup', (e) => {
   if (drag?.id !== e.pointerId) return;
@@ -535,9 +801,13 @@ canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => { dist = THREE.MathUtils.clamp(dist + e.deltaY * 0.005, 3.5, 11); }, { passive: true });
 addEventListener('keydown', (e) => {
+  hurry = e.shiftKey;
   if (!playing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (travelling) return;
   const open = document.querySelector('dialog[open]')?.id, only = (id: string) => !e.repeat && (!open || open === id);
+  if (e.code === 'KeyC' && !studio && only('sky')) return openWeather();
+  if (e.code === 'KeyR' && !studio && only('radio')) return openRadio();
+  if (road && ['KeyP', 'KeyT', 'KeyE'].includes(e.code)) return;
   if (e.code === 'KeyP' && only('')) return toggleStudio();
   if (studio && !open) {
     if (e.code === 'Escape') return toggleStudio();
@@ -546,12 +816,14 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyL' && !studio && only('book')) return toggleBook();
   if (e.code === 'KeyT' && !studio && only('map')) return openMap();
   if (e.code === 'KeyM' && !e.repeat) return toggleMute();
+  if (e.code === 'KeyV' && !studio && only('')) return toggleView();
   // Leave Space and arrows alone while a button or the logbook has focus.
   if (busy() || e.target instanceof HTMLButtonElement) return;
   if (e.code in MOVE) { keys.add(e.code); e.preventDefault(); }
   if (e.code === 'Space') {
     e.preventDefault();
     if (e.repeat) return;
+    if (road) return honk();
     const idle = fishing.phase === 'idle';
     press();
     if (idle) castLine();
@@ -559,12 +831,29 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && !e.repeat) act();
 });
 addEventListener('keyup', (e) => {
+  hurry = e.shiftKey;
   keys.delete(e.code);
   if (e.code === 'Space') holding = false;
 });
 addEventListener('blur', release);
 document.addEventListener('visibilitychange', () => sound?.pause(document.hidden));
 
+let hurry = false;
+function showView() {
+  $('view-mode').setAttribute('aria-pressed', String(inside));
+  $('view-mode').firstChild!.textContent = inside ? 'Step back ' : 'First person ';
+}
+function toggleView() {
+  inside = !inside;
+  // Start by looking where you were facing, and step back out to a comfortable angle.
+  if (road) { gaze = tip01 = 0; chase.set(NaN, 0, 0); }
+  else if (inside) { yaw = heading + Math.PI; pitch = 0.08; grabMouse(); }
+  else { if (document.pointerLockElement) document.exitPointerLock(); pitch = 0.3; }
+  showView();
+  resize();
+  save();
+}
+$('view-mode').addEventListener('click', () => { toggleView(); canvas.focus(); });
 function toggleMute() {
   const muted = sound?.toggleMute() ?? false;
   $('mute').setAttribute('aria-pressed', String(muted));
@@ -573,6 +862,11 @@ function toggleMute() {
 $('mute').addEventListener('click', () => { toggleMute(); canvas.focus(); });
 $('open-book').addEventListener('click', toggleBook);
 $('open-map').addEventListener('click', openMap);
+$('open-sky').addEventListener('click', openWeather);
+$('open-radio').addEventListener('click', openRadio);
+$('horn').addEventListener('click', () => { honk(); canvas.focus(); });
+$('next-station').addEventListener('click', () => { tuneTo(seek(dial.region, dial.fm, 1)); canvas.focus(); });
+$('skip').addEventListener('click', () => { if (road && !travelling) void arriveAt(road.to); canvas.focus(); });
 $('open-photo').addEventListener('click', () => { toggleStudio(); canvas.focus(); });
 $('photo-done').addEventListener('click', () => { toggleStudio(); canvas.focus(); });
 $('photo-take').addEventListener('click', takePhoto);
@@ -587,7 +881,7 @@ $('dishes').addEventListener('click', (e) => {
   cook(id);
 });
 $('detail').addEventListener('click', () => { chosen = !light; setDetail(chosen); save(); canvas.focus(); });
-for (const id of ['book', 'map', 'kitchen', 'shot']) $(id).addEventListener('close', () => canvas.focus());
+for (const id of ['book', 'map', 'kitchen', 'shot', 'sky', 'radio']) $(id).addEventListener('close', () => canvas.focus());
 $('trips').addEventListener('click', (e) => {
   const to = (e.target as Element).closest<HTMLElement>('[data-place]')?.dataset.place;
   if (!to) return;
@@ -599,24 +893,40 @@ $('start').addEventListener('click', () => {
   playing = true;
   sound = createSound();
   $('title').classList.add('gone');
+  showView();
+  resize();
   $('hud').hidden = false;
   canvas.focus();
 });
 
 // ---------- Update ----------
 const WALK_SPEED = 3.4;
+const speed = new THREE.Vector2(), wish = new THREE.Vector2();
+let pace = 0, tilt = 0;
 
 function walk(dt: number) {
   let ix = stick.x, iz = stick.y;
   for (const k of keys) { ix += MOVE[k][0]; iz += MOVE[k][1]; }
-  const moving = Math.hypot(ix, iz) > 0.15 && fishing.phase !== 'reeling';
-  if (moving) {
+  if (throughEyes()) {
+    // Arrows turn your head; A and D step sideways.
+    const spin = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+    ix -= spin;
+    yaw -= spin * 1.7 * dt;
+  }
+  const push = Math.min(1, Math.hypot(ix, iz)), wants = push > 0.15 && fishing.phase !== 'reeling';
+  const a = Math.atan2(ix, iz), dir = yaw + Math.PI - a;
+  if (wants) wish.set(Math.sin(dir), Math.cos(dir)).multiplyScalar(WALK_SPEED * push * (hurry ? 1.65 : 1) * effects(forecast).pace); else wish.set(0, 0);
+  // Ease into a walk and out of it again.
+  speed.lerp(wish, damp(wants ? 7 : 10, dt));
+  pace = speed.length() / WALK_SPEED;
+  const moving = pace > 0.04;
+  if (wants) {
     if (seat) seat = null;
     if (cooking.fish) clearPan();
     if (fishing.phase !== 'idle') fishing.cancel();
-    const a = Math.atan2(ix, iz), len = WALK_SPEED * dt;
-    const dir = yaw + Math.PI - a;
-    const dx = Math.sin(dir) * len, dz = Math.cos(dir) * len;
+  }
+  if (moving && !seat) {
+    const dx = speed.x * dt, dz = speed.y * dt;
     const p = player.position;
     // Try each axis on its own, so you slide along the shore instead of sticking.
     if (walkable(p.x + dx, p.z, bridgeOpen)) p.x += dx;
@@ -627,11 +937,12 @@ function walk(dt: number) {
       const nx = t.x + (ox / d) * min, nz = t.z + (oz / d) * min;
       if (walkable(nx, nz, bridgeOpen)) { p.x = nx; p.z = nz; }
     }
-    heading = dir;
+    if (wants) heading = dir;
     // Drift the camera round while turning, so the game plays fine without a mouse.
-    if (!drag) yaw -= THREE.MathUtils.clamp(ix, -1, 1) * 0.9 * dt;
-    if ((step01 += dt * 2.4) > 1) { step01 = 0; sound?.step(); }
+    if (!drag && !inside) yaw -= THREE.MathUtils.clamp(ix, -1, 1) * 0.9 * dt;
+    if ((step01 += dt * 2.4 * pace) > 1) { step01 = 0; sound?.step(); }
   }
+  if (throughEyes() && !seat && fishing.phase === 'idle') heading = yaw + Math.PI;
   return moving;
 }
 
@@ -643,7 +954,9 @@ function pose(dt: number, moving: boolean) {
   if (seat) { p.x = mix(p.x, seat.x, damp(6, dt)); p.z = mix(p.z, seat.z, damp(6, dt)); heading = seat.heading; }
   const floor = groundAt(p.x, p.z, bridgeOpen) + (seat ? seat.lift : 0);
   p.y = mix(p.y, floor, damp(14, dt));
-  player.rotation.y = turn(player.rotation.y, heading, damp(10, dt));
+  const was = player.rotation.y;
+  player.rotation.y = turn(was, heading, damp(throughEyes() ? 30 : 10, dt));
+  tilt = mix(tilt, dt && !inside ? THREE.MathUtils.clamp(((player.rotation.y - was) / dt) * -0.035 * pace, -0.16, 0.16) : 0, damp(7, dt));
   const casting = fishing.phase === 'casting' ? Math.sin(fishing.castProgress * Math.PI) * 1.3 : 0, out = fishing.phase !== 'idle';
   const act = studio && !moving ? POSES[studio.pose] : '';
   if (act) heading = yaw;
@@ -653,14 +966,18 @@ function pose(dt: number, moving: boolean) {
   });
   else if (cooking.fish) you.update(dt, { walk: 0, sit: true, look: 0.15, right: 0.75 + Math.sin(clock * 5) * 0.03, left: 0.4, bendRight: 0.5, inward: 0.15 });
   else you.update(dt, {
-    walk: moving ? 1 : 0, sit: !!seat, look: trophy ? -0.35 : 0,
-    right: (out ? 1.05 : seat ? 0.5 : 0.45) + casting,
-    left: trophy ? 2.75 : seat ? 0.5 : out ? 0.95 : 0,
+    walk: moving ? Math.min(pace, 1.6) : 0, tilt, sit: !!seat, look: trophy ? -0.35 : 0,
+    right: (out ? 1.05 : seat ? 0.5 : throughEyes() ? 0.8 : 0.45) + casting,
+    left: trophy ? (throughEyes() ? 1.2 : 2.75) : seat ? 0.5 : out ? 0.95 : 0,
   });
   rod.visible = !seat && !studio;
   hand.getWorldPosition(rod.position);
   player.worldToLocal(rod.position);
-  rod.rotation.x = mix(rod.rotation.x, out ? 0.75 - fishing.tension * (fishing.phase === 'reeling' ? 0.5 : 0) - casting : 0.35, damp(12, dt));
+  // Held up to your own eyes a rod would look like a fence post, so it slims down and leans aside.
+  const slim = throughEyes() ? 0.38 : 1;
+  rod.scale.set(slim, 1, slim);
+  rod.rotation.z = throughEyes() && !out ? -0.22 : 0;
+  rod.rotation.x = mix(rod.rotation.x, out ? 0.75 - fishing.tension * (fishing.phase === 'reeling' ? 0.5 : 0) - casting : throughEyes() ? 0.62 : 0.35, damp(12, dt));
 }
 
 function tackle() {
@@ -702,7 +1019,25 @@ function tackle() {
   pos.needsUpdate = true;
 }
 
+const headBone = you.rig.bones.get('Head')!, brow = new THREE.Vector3();
+/** The camera sits between your eyes. Your own hat and head are too near to be drawn, but still cast a shadow. */
+function lookThroughEyes(dt: number) {
+  if (fishing.phase === 'casting' || (fishing.phase !== 'idle' && !drag && !document.pointerLockElement)) {
+    yaw = turn(yaw, heading + Math.PI, damp(3, dt));
+    pitch = mix(pitch, 0.14, damp(2.2, dt));
+  }
+  headBone.getWorldPosition(brow);
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), p = player.position;
+  // Follow the head up and down only softly: a bobbing view makes people queasy.
+  eye.set(p.x + fx * 0.1, mix(camera.position.y, brow.y + 0.12, damp(10, dt)), p.z + fz * 0.1);
+  if (Math.abs(eye.y - brow.y) > 1.5) eye.y = brow.y + 0.12;
+  camera.position.copy(eye);
+  aim.set(eye.x + fx * Math.cos(pitch), eye.y - Math.sin(pitch), eye.z + fz * Math.cos(pitch));
+  camera.lookAt(aim);
+}
 function frameCamera(dt: number) {
+  air.uBare.value = throughEyes() ? 0.42 + Math.max(0, pitch - 0.5) * 1.1 : 0; // looking down, your own chest would be cut open
+  if (throughEyes()) return lookThroughEyes(dt);
   if (seat && !drag) { yaw = turn(yaw, seat.yaw, damp(1.6, dt)); pitch = mix(pitch, seat.pitch, damp(1.6, dt)); }
   if (fishing.phase !== 'idle' && !drag) {
     // Look over the shoulder, so the bobber is never hidden behind the player.
@@ -761,6 +1096,11 @@ function hud() {
 let lastDt = 0;
 function step(dt: number) {
   clock += lastDt = dt;
+  const struck = weather.update(dt, forecast, (road ?? world).stage, camera, light);
+  if (struck) sound?.thunder(0.5 + Math.random() * 1.6);
+  drift(playing && !busy() ? dt : 0);
+  if ($<HTMLDialogElement>('radio').open && clock - radioShown > 1) { radioShown = clock; showRadio(); }
+  if (road) return stepRoad(road, dt);
   const paused = !playing || busy();
   const moving = !paused && walk(dt);
   if (!paused) {
@@ -771,13 +1111,17 @@ function step(dt: number) {
     if (event === 'slipped') { sound?.slip(); say('It slipped away. Let go when the line turns red, and try again.', 5); }
     if (event === 'caught') onCaught(fishing.fish);
   }
-  if (!paused && cooking.update(dt)) serve();
+  const { cook: burn } = effects(forecast);
+  if (!paused && cooking.update(dt, burn)) serve();
+  world.feed(doused ? 0 : 0.35 + 0.65 * burn);
   if (cardUntil && clock > cardUntil && !trophy) { cardUntil = 0; hideCard(); }
   pose(dt, moving);
   tackle();
   if (trophy) {
-    trophy.group.position.set(player.position.x, player.position.y + 2.1 + Math.sin(clock * 2) * 0.04, player.position.z);
-    trophy.group.rotation.y = clock * 1.2;
+    trophy.group.position.set(player.position.x, player.position.y + 2.4 + Math.sin(clock * 2) * 0.04, player.position.z);
+    if (throughEyes()) camera.getWorldDirection(trophy.group.position).multiplyScalar(1.7).add(camera.position).y -= 0.25;
+    // Turns right round from outside; held up to your eyes it stays side-on, where a fish looks its best.
+    trophy.group.rotation.y = throughEyes() ? yaw + Math.PI / 2 + Math.sin(clock * 1.2) * 0.5 : clock * 1.2;
     trophy.update(dt);
     if (clock > trophyUntil) hideCard();
   }
@@ -796,7 +1140,7 @@ function step(dt: number) {
     const p = player.position;
     const near = Math.max(...place.waters.map((w) => 1 - smooth(0, 16, w.near(p.x, p.z))));
     const brook = place.waters.find((w) => w.kind === 'stream');
-    sound?.update(dt, clock, near, brook ? 1 - smooth(0, 23, brook.near(p.x, p.z)) : 0, fires.has(place.id) ? 1 - smooth(2, 18, Math.hypot(p.x, p.z)) : 0, place.sound);
+    sound?.update(dt, clock, near, brook ? 1 - smooth(0, 23, brook.near(p.x, p.z)) : 0, fires.has(place.id) && !doused ? 1 - smooth(2, 18, Math.hypot(p.x, p.z)) : 0, place.sound, { wind: weather.now.wind, rain: weather.now.rain }, dial, 0.45 + 0.55 * (1 - smooth(4, 40, Math.hypot(p.x - world.radio.position.x, p.z - world.radio.position.z))));
   } else {
     // Title view: camp in the foreground, drifting slowly.
     const a = 1.15 + Math.sin(clock * 0.07) * 0.12;
@@ -809,21 +1153,21 @@ function step(dt: number) {
 // ---------- Loop ----------
 function resize() {
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = camera.aspect < 1 ? 68 : 55;
+  camera.fov = (camera.aspect < 1 ? 68 : 55) + (throughEyes() ? 11 : 0);
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
   composer.setPixelRatio(ratio);
   composer.setSize(innerWidth, innerHeight);
 }
-function draw() { if (glow) composer.render(); else renderer.render(scene, camera); }
+function draw() { if (!road) world.prepare(renderer, camera); if (glow) composer.render(); else renderer.render(scene, camera); }
 addEventListener('resize', resize);
 /** Full: glow, sharp picture, long grass. Light: none of the glow, fewer pixels, short grass range. */
 function setDetail(on: boolean) {
   light = on;
   glow = !on;
   ratio = Math.min(devicePixelRatio, on ? 1.25 : 1.5);
-  world.setLight(on);
+  if (road) road.setLight(on); else world.setLight(on);
   castsShadow(player, !on);
   castsShadow(dog.rig.group, !on);
   setText($('detail'), on ? 'Graphics: light' : 'Graphics: full');
@@ -840,9 +1184,9 @@ renderer.setAnimationLoop(() => {
   draw();
   // Slow machine: switch to light graphics first, then lower the resolution a notch at a time, never below 0.6.
   slowTime += raw;
-  if (++slowFrames === 90) {
+  if (++slowFrames === 45) {
     // Two slow stretches in a row, because the first seconds in a new place are always busy.
-    slowRuns = slowTime / 90 > 1 / 24 && slowTime < 15 ? slowRuns + 1 : 0;
+    slowRuns = slowTime / 45 > 1 / 24 && slowTime < 15 ? slowRuns + 1 : 0;
     if (slowRuns > 1) {
       slowRuns = 0;
       if (!light && chosen === null) setDetail(true);
@@ -857,8 +1201,8 @@ setText($('start'), 'Step outside');
 
 if (import.meta.env.DEV) {
   Object.assign(window, { game: {
-    renderer, scene, camera, player, dog, fishing, basket, settle, found, places, friends, sticks, fires, step, draw, travel, act, cook, serve, toggleStudio, setDetail, world: () => world,
-    state: () => ({ at: place.id, phase: fishing.phase, bridgeOpen, light, cooking: cooking.fish?.id ?? null, heat: cooking.heat, studio, basket: Object.fromEntries(basket), cooked: [...cooked], seated: !!seat, ratio, glow, goal: goal(), prompt: $('prompt').textContent, sticks: sticksHere() }),
+    renderer, scene, camera, player, dog, fishing, basket, settle, found, places, friends, sticks, fires, step, draw, toggleView, keys, travel, act, cook, serve, toggleStudio, setDetail, world: () => world, road: () => road, forecast, dial, records, weather, weatherTurned, air, trophies, doused: () => doused, arriveAt, sound: () => sound, 
+    state: () => ({ inside, yaw, pitch, pace, at: place.id, phase: fishing.phase, bridgeOpen, light, cooking: cooking.fish?.id ?? null, heat: cooking.heat, studio, basket: Object.fromEntries(basket), cooked: [...cooked], seated: !!seat, ratio, glow, goal: goal(), prompt: $('prompt').textContent, sticks: sticksHere() }),
     face: (y: number, p = pitch, d = dist) => { yaw = y; pitch = p; dist = d; },
     freeze: () => renderer.setAnimationLoop(null),
   } });

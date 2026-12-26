@@ -12,6 +12,7 @@ export interface Pose {
   bendRight?: number; bendLeft?: number;
   /** How far the hands turn in toward each other. */
   inward?: number;
+  /** Leaning into a turn. */ tilt?: number;
 }
 export const REST: Pose = { walk: 0, sit: false, right: 0, left: 0, look: 0 };
 
@@ -153,22 +154,25 @@ export class Person {
     this.time += dt;
     this.stride += dt * 7.5 * p.walk;
     const k = damp(12, dt), s = Math.sin(this.stride) * 0.62 * p.walk, breathe = Math.sin(this.time * 1.7) * 0.03;
-    const knee = (v: number) => Math.max(0, v) * 1.1;
-    const c = Math.cos(this.stride) * p.walk;
+    const knee = (v: number) => ((1 + v) / 2) ** 2 * 1.15 * p.walk;
+    const c = Math.cos(this.stride);
     // Standing still, weight drifts from one leg to the other.
     const lean = p.walk || p.sit ? 0 : Math.sin(this.time * 0.42) * 0.035;
     this.bend('UpperLegL', p.sit ? -1.45 : -s, -lean, k);
     this.bend('UpperLegR', p.sit ? -1.45 : s, -lean, k);
     this.bend('LowerLegL', p.sit ? 1.35 : knee(c), 0, k);
     this.bend('LowerLegR', p.sit ? 1.35 : knee(-c), 0, k);
-    const down = 1.22, easy = p.sit ? 0.7 : 0.25, inward = p.inward ?? 0;
+    const down = 1.22, easy = p.sit ? 0.7 : 0.25 + p.walk * 0.4, inward = p.inward ?? 0;
     this.bend('UpperArmL', -p.left + (p.left ? 0 : s * 0.8) + breathe, -down - inward * 0.3, k);
     this.bend('UpperArmR', -p.right + (p.right ? 0 : -s * 0.8) + breathe, down + inward * 0.3, k);
     this.bend('LowerArmL', inward, -(p.bendLeft ?? easy), k, Y);
     this.bend('LowerArmR', inward, p.bendRight ?? easy, k, Y);
     this.bend('Head', breathe + p.look, Math.sin(this.time * 0.31) * 0.05 - lean, k);
-    this.bend('Torso', p.walk * 0.05 + breathe * 0.5, lean, k);
-    const drop = p.sit ? -0.42 : Math.abs(Math.sin(this.stride)) * 0.03 * p.walk;
+    this.bend('Torso', p.walk * p.walk * 0.07 + breathe * 0.5, lean, k);
+    const drop = p.sit ? -0.42 : Math.sin(this.stride) ** 2 * 0.045 * p.walk;
+    // Hips swing with each step, and the whole body leans into a turn.
+    this.hips.rotation.y += (s * 0.16 - this.hips.rotation.y) * k;
+    this.hips.rotation.z += ((p.tilt ?? 0) - this.hips.rotation.z) * k * 0.5;
     this.hips.position.y += (this.hipRest + drop - this.hips.position.y) * k;
     // A quick blink every few seconds, now and then a double one.
     const blink = this.time % 4.1;
@@ -262,16 +266,17 @@ export class Dog {
     if (d > 14) p.set(player.x, 0, player.z);
     else if (d > (this.moving ? 0.5 : 1.8)) {
       this.moving = true;
-      const speed = d > 3.5 ? 5 : 3, step = Math.min(d, speed * dt), nx = p.x + (dx / d) * step, nz = p.z + (dz / d) * step;
+      const speed = d > 3.5 ? 6.2 : 3, step = Math.min(d, (this.pace += (speed - this.pace) * damp(5, dt)) * dt), nx = p.x + (dx / d) * step, nz = p.z + (dz / d) * step;
       if (canStand(nx, nz)) { p.x = nx; p.z = nz; }
       this.rig.play(speed > 4 ? 'Gallop' : 'Walk', speed > 4 ? 1 : 1.7);
       this.heading = Math.atan2(dx, dz);
-    } else { this.moving = false; this.rig.play('Idle_2'); }
+    } else { this.moving = false; this.pace = 0; this.rig.play('Idle_2'); }
     p.y = height(p.x, p.z);
     const g = this.rig.group.rotation;
     g.y += Math.atan2(Math.sin(this.heading - g.y), Math.cos(this.heading - g.y)) * damp(8, dt);
     this.rig.update(dt);
   }
   private moving = false;
+  private pace = 0;
   private heading = 0;
 }

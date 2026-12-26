@@ -11,14 +11,27 @@ npm run pack     rebuild src/assets/models.glb after changing the model list in 
 ```
 
 - `src/places.ts`: the five campsites. Add a place here.
-- `src/rules.ts`: fish, dishes, and how fishing and cooking work.
-- `src/art.ts`: surface textures, breeze, cloud shadows, light beams and mist.
+- `src/rules.ts`: fish, dishes, weather effects, and how fishing and cooking work.
+- `src/fish.ts`: the shape, colours and markings of each real species.
+- `src/weather.ts`, `src/flame.ts`: rain, snow, lightning and fog; the campfire.
+- `src/stations.ts`: who is on the dial in each city. Add a city or station here.
+- `src/live.ts`, `src/radio.ts`: the real broadcasts, and the game's own music for when there is none.
+- `src/drive.ts`, `src/road.ts`: how the van drives, and the road between campsites.
+- `src/art.ts`: surface textures and bumps, leaves, breeze, cloud shadows, light beams and mist.
 - `src/world.ts`: turns a place into scenery.
 - `src/characters.ts`: people, Biscuit and wildlife.
 - `src/main.ts`: player, camera, controls and screens.
 
-Controls: WASD to walk, drag to look, Space to fish, E to talk, pick up, cook or sit, P for photos.
-The Graphics button switches between full and light. Phones start in light.
+Controls: WASD to walk, Shift to jog, drag to look, Space to fish, E to talk, pick up, cook or sit, P for photos.
+C chooses the weather, R opens the radio. In the van: W and S for speed, A and D to steer, Space for the horn.
+V switches to first person: the mouse looks around, A and D step sideways, Esc frees the mouse.
+The Graphics button switches between full and light. Phones start in light, which leaves out the mirrored water, loose leaves and close-up grass.
+
+The radio uses real station names and plays their own live streams, found through the free [Radio Browser](https://www.radio-browser.info) directory.
+
+- It works with `npm run dev` and on a normal website such as Vercel. On a shared claude.ai page, live radio is blocked and the game plays its own music.
+- Stations may limit who can use their stream. Ask them before a public or paid release.
+- To find a station's `live` number, search for it on radio-browser.info; it is the long id in the page address. Not every stream works in a browser.
 
 ## Putting it on Vercel
 

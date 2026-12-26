@@ -22,7 +22,6 @@ const PICK = {
   Stag: ['Stag' + A, 0.6, ['Idle', 'Walk', 'Eating']], Deer: ['Deer' + A, 0.7, ['Idle', 'Walk', 'Eating']],
   Bull: ['Bull' + A, 0.6, ['Idle', 'Idle_2', 'Walk', 'Eating']],
   Whale: ['Whale_fish_pack', 1, ['Swim']], Dolphin: ['Dolphin_fish_pack', 1, ['Swim']],
-  ...Object.fromEntries(['YellowTang', 'Turbot', 'Koi', 'Tetra', 'CoralGrouper', 'BlueGoldfish', 'CardinalFish', 'Tuna', 'Goldfish', 'FlowerHorn', 'ArmoredCatfish', 'ParrotFish', 'RedSnapper', 'ButterflyFish', 'Sunfish', 'Betta', 'Humphead', 'Flatfish'].map((n) => [n, [n + F, 0.6, ['Swimming_Normal']]])),
 };
 
 /** People come as separate head, body, legs and feet, with a bone for every finger joint. One mesh and 19 or so bones draw far faster. */

@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-body { height: 100vh; overflow: hidden; background: #e9b985; }
+body { height: 100vh; overflow: hidden; background: #e9b985; user-select: none; -webkit-user-select: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 button { font: inherit; color: inherit; background: var(--paper); border: 0; border-radius: 6px; padding: .4em .85em; cursor: pointer; }
 button:hover { background: #fff6e4; }
@@ -64,7 +64,7 @@ dd { margin: 0; }
 #shot img { display: block; max-width: min(46rem, 84vw); max-height: 58vh; margin: 0 auto .8rem; box-shadow: 0 3px 14px #3a2a2044; }
 #shot p { max-width: 34rem; font-size: .95rem; }
 .button { display: inline-block; padding: .4em .85em; border-radius: 6px; background: var(--rust); color: #fff4de; text-decoration: none; }
-#card { position: absolute; top: 5rem; right: 1rem; width: min(21rem, 88vw); padding: 1rem 1.3rem 1.1rem; background: var(--paper); border-radius: 8px; text-align: center; animation: arrive .35s cubic-bezier(.2, 1.4, .5, 1); }
+#card { position: absolute; top: 7.4rem; right: 1rem; width: min(21rem, 88vw); padding: 1rem 1.3rem 1.1rem; background: var(--paper); border-radius: 8px; text-align: center; animation: arrive .35s cubic-bezier(.2, 1.4, .5, 1); }
 #card img { width: 168px; height: 112px; margin: -.3rem 0 .1rem; }
 #card strong { display: block; font-size: 1.35rem; font-weight: 600; }
 #card em { color: var(--rust); font-style: normal; font-weight: 700; }
@@ -78,7 +78,7 @@ dialog ul { padding: 0; list-style: none; }
 dialog form { margin-top: 1.2rem; }
 dialog form button { background: var(--rust); color: #fff4de; }
 .fish { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .8rem 1.4rem; }
-.fish img { width: 108px; height: 72px; display: block; }
+.fish img { width: 150px; height: 100px; display: block; }
 .fish .unknown img { filter: brightness(0); opacity: .16; }
 .fish strong { display: block; }
 .fish small { display: block; font-size: .88rem; line-height: 1.35; }
@@ -88,6 +88,48 @@ dialog h3 { font-size: 1.25rem; font-weight: 600; margin-top: .9rem; }
 dialog h3 small { font-weight: 400; font-size: .95rem; margin-left: .35em; }
 dialog h4 { font-size: .95rem; }
 .unknown { color: #6d5a49; }
+
+#skies { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.2rem, 1fr)); gap: .5rem; }
+#skies label { position: relative; cursor: pointer; }
+#skies input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+#skies span { display: block; padding: .7rem .4rem; text-align: center; border-radius: 8px; background: #fffaf0; box-shadow: inset 0 0 0 2px #3a2a2022; }
+#skies label:hover span { background: #fff; }
+#skies input:checked + span { background: var(--rust); color: #fff4de; }
+#skies input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
+dialog input[type=range], dialog input[type=checkbox] { accent-color: var(--rust); }
+.sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem 1.6rem; margin-top: 1.1rem; }
+.sliders label { display: grid; grid-template-columns: 6rem 1fr; align-items: center; }
+.sliders input { width: 100%; }
+.sliders input:disabled { opacity: .35; }
+.tick { display: block; margin-top: .8rem; }
+#regions, #presets, .knobs { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+#regions span { flex-basis: 100%; font-size: .95rem; margin-bottom: -.2rem; }
+#radio button { background: #fffaf0; }
+#radio button:hover { background: #fff; }
+#regions button[aria-pressed=true], #radio form button { background: var(--rust) !important; color: #fff4de; }
+#set { margin: .9rem 0; padding: 1rem 1.3rem 1.1rem; border-radius: 10px; background: #33241c; color: #ffe2ae; }
+#reading { font-size: 1.1rem; }
+#fm { font-size: 2.6rem; line-height: 1; font-weight: 500; font-variant-numeric: tabular-nums; }
+#station { margin-top: .4rem; font-size: 1.25rem; }
+#song { min-height: 2.9em; color: #e6cda3; }
+#scale { position: relative; height: 3.6rem; margin: .4rem 1.2rem 0; }
+#marks b { position: absolute; top: 0; translate: -50%; font-weight: 400; font-size: .9rem; }
+#marks i { position: absolute; top: 1.7rem; width: 3px; height: 1rem; margin-left: -1px; background: #ffcf7a; }
+#scale::after { content: ""; position: absolute; left: 0; right: 0; top: 2.65rem; height: 2px; background: #ffe2ae66; }
+#needle { position: absolute; z-index: 1; top: 1.3rem; width: 3px; height: 1.9rem; margin-left: -1px; background: #ff7a4a; pointer-events: none; }
+#tune { position: absolute; z-index: 2; inset: 0 -.5rem; width: calc(100% + 1rem); height: 100%; opacity: 0; cursor: ew-resize; }
+#scale:focus-within { outline: 3px solid #ff7a4a; outline-offset: 4px; border-radius: 4px; }
+.knobs { margin: .8rem 0; }
+.onair + .small { margin-top: .2rem; }
+.small a { color: var(--rust); }
+.knobs label { display: flex; align-items: center; gap: .5rem; margin: 0 .5rem; }
+.small { margin-top: .8rem; font-size: .9rem; }
+
+#dash { display: none; position: absolute; right: 1rem; bottom: 1.4rem; padding: .7rem 1rem .9rem; border-radius: 8px; background: var(--paper); text-align: center; gap: .4rem; }
+#dash strong { font-size: 2.1rem; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+#dash button { background: #fffaf0; }
+#hud.driving #dash { display: grid; }
+#hud.driving :is(#open-map, #open-photo) { display: none; }
 
 #trips { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .9rem; }
 #trips button { display: flex; align-items: flex-end; min-height: 10.5rem; padding: .6rem; text-align: left; border-radius: 10px; }
@@ -107,9 +149,10 @@ dialog h4 { font-size: .95rem; }
   #stick { display: block; }
   .taps { display: grid; }
   .keys, #hud kbd { display: none; }
-  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  body { -webkit-touch-callout: none; }
   #prompt { left: calc(50% + 4.4rem); max-width: calc(100vw - 11rem); min-height: 3rem; }
   #reel, #pan { bottom: 9.4rem; }
+  #hud.driving #prompt { bottom: 17.5rem; left: 50%; max-width: 88vw; }
   #hud.photo #stick { bottom: 9rem; }
 }
 @media (max-width: 620px) {
@@ -130,6 +173,10 @@ dialog h4 { font-size: .95rem; }
   #reel, #pan { bottom: 1rem; }
   #hud.photo #stick { bottom: 4.6rem; }
   #card { top: auto; bottom: 1rem; }
+  #dash { grid-template-columns: repeat(3, auto); align-items: center; bottom: 1rem; padding: .5rem .8rem .7rem; }
+  #dash strong { font-size: 1.5rem; }
+  #on-air { grid-column: span 2; }
+  #hud.driving #prompt { bottom: 8.2rem; }
 }
 
 @media (prefers-reduced-motion: reduce) { #card { animation: none; } #title, #veil { transition: none; } }

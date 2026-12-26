@@ -53,6 +53,9 @@ export function shape(name: string, tall: number, paint: Paint = {}) {
   const b = geo.boundingBox!, c = b.getCenter(v), k = tall / (b.max.y - b.min.y);
   geo.translate(-c.x, -b.min.y, -c.z).scale(k, k, k);
   geo.computeVertexNormals();
+  // Which corners are leaves, for the shader
+  const { ids: kinds, names } = geo.userData as { ids: Uint8Array; names: string[] };
+  geo.userData.cover = Float32Array.from(kinds, (id) => (/Green|Snow/.test(names[id]) ? 1 : 0));
   return geo;
 }
 

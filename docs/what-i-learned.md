@@ -5,7 +5,7 @@ The two sources are the [gamedev skills list](https://github.com/gamedev-skills/
 
 ## What got built
 
-A gentle fishing game grew from one valley with 6 fish into five campsites, 18 fish, 18 dishes, 10 locals, 12 hidden spots, photo mode, saving and touch controls. It is about 3,200 lines of code, and it builds into one 3.3 MB file.
+A gentle fishing game grew from one valley with 6 fish into five campsites, 30 real species of fish, 30 dishes, 10 locals, 12 hidden spots, weather, road trips, a radio, photo mode, saving and touch controls. It is about 5,000 lines of code, and it builds into one 2.9 MB file.
 
 ## The lesson with numbers: detail costs, so measure it
 
@@ -22,26 +22,40 @@ A frame is one picture. At 60 pictures a second you have 16.7 ms to draw each on
 - Full graphics now draws fewer triangles while showing more detail. The saving came from not drawing grass that is far away and skipping scenery behind the camera.
 - It was not free: full graphics makes more draw calls than before. Light graphics makes fewer.
 - Surface texture and cloud shadows are painted by small programs on the graphics card (shaders), so they add no triangles.
+- **The next round spent it again.** Mirrored water, loose leaves, close-up grass and flower drifts:
+
+| Campsite | Full, triangles / draw calls | Light, triangles / draw calls |
+|---|---|---|
+| Home Valley | 1,444k / 366 | 286k / 106 |
+| Japan | 1,316k / 390 | 274k / 107 |
+| Norway | 739k / 221 | 194k / 68 |
+| Philippines | 941k / 262 | 220k / 84 |
+| Scotland | 1,227k / 301 | 276k / 94 |
+
+- This time there was a target first: 1.2 million. The first version drew 2.2 million. Counting per object showed why: tiny pebbles with 400 triangles a clump, and grass behind your back. Fixing those two got most of it back, but three places still go over 1.2 million. Light graphics came out lighter than before.
+- **The same game can be ten times slower on the same laptop.** Your laptop has two graphics chips. Last round was measured on the strong one (RTX 4060): 5.5 ms a frame. This round the browser used the small Intel one, and full graphics took 55 to 80 ms, about 12 to 18 pictures a second. Last round's version was just as slow there, so the new features were not the cause. Light graphics took 6 to 11 ms, which is smooth. The game switches to light by itself when it is slow, and now decides twice as fast.
+- **Try an outside service before you count on it.** Of 39 live radio streams tried, 33 played in the browser. Some were gone, and some use a format browsers cannot play. So the game always has its own music ready.
+- **Drawing fish from numbers made the file smaller.** Thirty species built by code replaced the downloaded fish models, and the file went from 3.3 to 2.9 MB.
 - Phones start in light graphics. **That it runs well on a phone is still a guess.** Only a real phone can show it.
 
 ## What went well
 
 - **The core came first.** The catch-a-fish loop worked before the pretty part.
-- **Rules live apart from pictures.** Fish, cooking and saves are plain code with 22 tests, so big visual changes did not break them.
+- **Rules live apart from pictures.** Fish, cooking and saves are plain code with 30 tests, so big visual changes did not break them.
 - **Places are data.** Scotland was mostly a new entry in `src/places.ts` plus its landmarks.
-- **Checks caught real problems:** stretched eyes, a fish standing on end in the pan, a photo tint that hid the picture, a title cut off on small screens.
+- **Checks caught real problems:** stretched eyes, a fish standing on end in the pan, a photo tint that hid the picture, a title cut off on small screens, a first click that got lost in first person.
 
 ## What you could do better next time
 
 Each point says what the source advises, then what happened here. The link between them is my reading.
 
-1. **Let someone else play early.** The skills list says to play "cold" and note the first moment of confusion. Your own success criteria ask for 3 to 5 playtesters. So far there have been none, across three rounds of growth. A script can prove the game *can* be finished, not that it is *fun*.
+1. **Let someone else play early.** The skills list says to play "cold" and note the first moment of confusion. Your own success criteria ask for 3 to 5 playtesters. So far there have been none, across five rounds of growth. A script can prove the game *can* be finished, not that it is *fun*.
 2. **Test on the weakest device you care about.** The list says to measure the release version on the target device and leave 20 to 30% spare on phones, because they slow down when hot. Everything here was measured on a strong graphics card.
 3. **Set a budget before adding detail.** The list says to choose a frame budget first, then change one thing at a time. We added detail first and measured second. Next time write it down first, for example "under 400k triangles and 100 draw calls on a phone".
-4. **Finish a small version, then freeze it.** Your notes list feature sprawl as a failure, and the baseline was never frozen. Scope grew four times in one day. It worked because each piece was small, but there was no moment to ask "is the small game good?"
+4. **Finish a small version, then freeze it.** Your notes list feature sprawl as a failure, and the baseline was never frozen. Scope grew five times in one day. It worked because each piece was small, but there was no moment to ask "is the small game good?"
 5. **Block out places in plain shapes first.** The level design skill says to build with grey boxes at true size and walk it before decorating. We decorated straight away, so nobody has judged whether the walks feel too long or too empty.
-6. **Fill in the one-page design.** The list suggests a short design page with starting numbers and a status for each feature. Your `gdd.md` is still a draft, "what happens in a 10-minute session" is unanswered, and `references.md` is empty. Those answers should decide what to add next.
-7. **Save versions.** The project has no commits of its own, so there is no way back to yesterday's version. This is the cheapest fix here.
+6. **Fill in the one-page design.** The list suggests a short design page with starting numbers and a status for each feature. Your `gdd.md` is still a draft, "what happens in a 10-minute session" is unanswered, and `references.md` has only one entry. Those answers should decide what to add next.
+7. **Save versions.** For the first rounds there was no way back to yesterday's version. The project has its own git history now; the habit to keep is one commit per working step.
 8. **Go easy on effects.** The game feel skill warns that too many small effects hurt. We now have petals, mist, glow, hearts and steam. Ask a playtester whether it feels calm or busy.
 9. **Read skills before installing them.** The Snyk article says to read the instructions and scripts of any skill first and to prefer known authors. We used both links as reading only and installed nothing. The article's own risk percentages do not agree with each other, so treat them as unverified.
 
@@ -50,9 +64,9 @@ Each point says what the source advises, then what happened here. The link betwe
 1. **Watch one friend play for 10 minutes without helping.** Write down where they first stop or ask something. Fix only that.
 2. **Play it on your phone for 10 minutes.** Note whether it stutters, gets hot, or a button is hard to press.
 3. **Change one number and feel it.** In `src/rules.ts`, change `EASE_SPEED` (how fast the line relaxes when you let go), play, then change it back. This is how game feel is learned.
-4. **Add one fish yourself.** Copy an entry in `FISH` and its dish in `DISHES`, run `npm test`, and catch it.
+4. **Add one radio station yourself.** Copy a line in `STATIONS` in `src/stations.ts`, change the name, frequency and songs, run `npm test`, and tune in. A fish is the next step up: it needs an entry in `FISH`, `DISHES` and `LOOKS`.
 5. **Write the 10-minute session** in `gdd.md`: what a new player does in minutes 1, 3, 5 and 10, and why they smile.
 
 ## Not tested yet
 
-A real phone, a weak laptop, other people, sound by ear, and saving a photo on the shared page.
+A real phone, another laptop, other people, sound by ear, and saving a photo on the shared page.

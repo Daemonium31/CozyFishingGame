@@ -48,3 +48,21 @@ This section wins where it differs from the text above.
 - **Fifth place:** Heather Loch, Scotland, with three fish, two locals and three hidden spots.
 - **Look:** surface textures, wave textures, cloud shadows, mist and light beams, and faces and held items for people.
 - **Graphics:** full or light. Touch screens start in light.
+
+## Update, 2026-12-27 (third): first person, richer surfaces, smoother movement
+
+- **First person:** optional, on V or the button, and remembered. You see your hands and rod; your shadow keeps its head and hat. The mouse looks around; where a browser refuses to hand it over, dragging works. Photo mode always shows you from outside.
+- **Movement:** you ease in and out of a walk and lean into turns. Shift jogs.
+- **Look (full graphics only):** water mirrors the scenery, trees and bushes carry loose leaves, ground and wood have bumps, long grass leans with the wind and parts around your feet, flowers grow in drifts. A last colour pass warms the picture.
+- **Light graphics** leaves all of that out except the movement and the colours of the surfaces.
+- **Budget:** aimed at 1.2M triangles in full graphics; Home Valley reaches 1.4M. Light is no heavier than the round before.
+
+## Update, 2026-12-27 (fourth): weather, road trips, radio, real fish
+
+Weather is now in scope.
+
+- **Weather:** sunny, cloudy, rain, storm, fog or snow, with strength and wind, or changing by itself. It changes how soon fish bite, how hard they pull, cooking, walking, grip on the road and which fish come. A storm puts the campfire out; it can be lit again. Nothing you have is ever lost.
+- **Road trips:** travelling abroad is a 900 m drive, about a minute, through a tunnel into the other country. You cannot crash or get stuck, and the drive can be skipped.
+- **Radio:** seven cities (Jakarta, Yogyakarta, New York, Tokyo, Oslo, Manila, Glasgow), each with its own dial of real stations. The real broadcast plays where the station has a working stream and the page may go online; otherwise the game plays its own music and says why. Live sound can be switched off. Only secure addresses are played.
+- **Fish:** 30 real species, five per water, drawn by code from their real outlines, fins and markings, with Latin names, real sizes and your longest catch. Six come only in certain weather.
+- **Fire:** layered flames, glowing coals, sparks and smoke.

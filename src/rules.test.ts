@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Cooking, DISHES, FISH, Fishing, pickFish, type FishEvent } from './rules';
+import { Cooking, DISHES, effects, FINE, FISH, Fishing, lengthOf, outlook, pickFish, SKIES, type FishEvent } from './rules';
 import { parseSave } from './save';
+import { safeStream } from './live';
+import { band, REGIONS, seek, STATIONS, tuned } from './stations';
+import { Drive, TRIP } from './drive';
 import { PLACES, VAN } from './places';
 import { findCast, setPlace, walkable } from './terrain';
 
@@ -85,8 +88,12 @@ test('every fish has a dish, and nothing can be burnt or lost', () => {
 
 test('fish come from the right water, at every roll', () => {
   for (const { kind } of PLACES.flatMap((p) => p.waters)) {
-    assert.equal(FISH.filter((f) => f.water === kind).length, 3, kind);
-    for (const roll of [0, 0.5, 0.999999]) assert.equal(pickFish(kind, none, () => roll).water, kind);
+    assert.equal(FISH.filter((f) => f.water === kind).length, 5, kind);
+    for (const sky of SKIES) for (const roll of [0, 0.5, 0.999999]) {
+      const f = pickFish(kind, none, () => roll, { ...FINE, sky });
+      assert.equal(f.water, kind);
+      assert.ok(!f.when || f.when.includes(sky), `${f.id} in ${sky}`);
+    }
   }
 });
 
@@ -129,10 +136,10 @@ test('home: the far side opens only when the bridge is mended', () => {
   for (const [x, z] of PLACES[0].sticks) assert.ok(shut(x, z));
 });
 
-const fresh = { at: 'home', found: [], places: [], friends: [], sticks: [], fires: [], basket: {}, cooked: [], light: null };
+const fresh = { at: 'home', found: [], places: [], friends: [], sticks: [], fires: [], basket: {}, cooked: [], light: null, inside: false, records: {}, weather: FINE, radio: { on: false, region: 'Jakarta', fm: 99.1, volume: 0.6, live: true } };
 
 test('a save comes back as it was', () => {
-  const save = { at: 'norway', found: ['perch', 'salmon'], places: ['Mushroom ring'], friends: ['Haru'], sticks: ['home:0', 'japan:3'], fires: ['home', 'japan'], basket: { perch: 2 }, cooked: ['perch'], light: true };
+  const save = { at: 'norway', found: ['perch', 'salmon'], places: ['Mushroom ring'], friends: ['Haru'], sticks: ['home:0', 'japan:3'], fires: ['home', 'japan'], basket: { perch: 2 }, cooked: ['perch'], light: true, inside: true, records: { perch: 22.5 }, weather: { sky: 'storm', strength: 1, wind: 0.8, auto: true }, radio: { on: true, region: 'Tokyo', fm: 80.5, volume: 0.3, live: false } };
   assert.deepEqual(parseSave(JSON.stringify(save)), save);
 });
 
@@ -149,4 +156,83 @@ test('missing or damaged saves start fresh, and unknown entries are dropped', ()
 test('a damaged basket cannot give nonsense fish', () => {
   assert.deepEqual(parseSave('{"basket":{"perch":3.7,"carp":-2,"koi":"x","trout":500,"shark":4,"char":null}}').basket, { perch: 3, trout: 9 });
   for (const b of ['[]', '7', 'null', '"perch"']) assert.deepEqual(parseSave(`{"basket":${b}}`).basket, {});
+});
+
+test('no weather is so rough that a patient player loses the fish', () => {
+  for (const sky of SKIES) for (const fish of FISH) {
+    const f = new Fishing(() => 0.5);
+    f.weather = { sky, strength: 1, wind: 1, auto: false };
+    f.cast(fish.water, none);
+    run(f, () => false);
+    f.fish = fish;
+    while (f.phase === 'waiting') f.update(DT, false);
+    f.hook();
+    let holding = true;
+    assert.equal(run(f, () => (holding = f.tension < (holding ? 0.7 : 0.25)), 60), 'caught', `${fish.id} in ${sky}`);
+  }
+});
+
+test('every kind of weather says what it does', () => {
+  for (const sky of SKIES) assert.ok(outlook({ sky, strength: 1, wind: 0.2, auto: false }).length);
+  assert.equal(effects({ ...FINE, sky: 'storm' }).cook, 0);
+});
+
+test('fish lengths stay within their kind', () => {
+  for (const f of FISH) for (const a of [0, 1]) for (const b of [0, 1]) { const n = lengthOf(f, a, b); assert.ok(n >= f.size[0] && n <= f.size[1], f.id); }
+});
+
+test('damaged weather, radio and records fall back to sensible ones', () => {
+  const s = parseSave('{"weather":{"sky":"lava","strength":9,"wind":"x"},"radio":{"region":"Moon","fm":3,"volume":-4},"records":{"perch":9999,"carp":"big","shark":4}}');
+  assert.deepEqual(s.weather, { ...FINE, strength: 1 });
+  assert.deepEqual(s.radio, { on: false, region: 'Jakarta', fm: 87.5, volume: 0, live: true });
+  assert.deepEqual(s.records, { perch: FISH[0].size[1] });
+});
+
+test('the dial finds stations, and hisses between them', () => {
+  for (const fm of [88, 99.1, 101, 102.2]) assert.equal(tuned({ ...fresh.radio, region: 'Jakarta', fm }).clear, 1, String(fm));
+  assert.equal(tuned({ ...fresh.radio, region: 'Jakarta', fm: 92 }).clear, 0);
+  const near = tuned({ ...fresh.radio, region: 'Jakarta', fm: 99.3 }).clear;
+  assert.ok(near > 0 && near < 1);
+  for (const region of REGIONS) {
+    const all = STATIONS.filter((s) => s.region === region).map((s) => s.fm).sort((a, b) => a - b);
+    assert.ok(all.length >= 3, region);
+    all.forEach((fm, i) => { assert.ok(fm >= band(region)[0] && fm <= band(region)[1]); if (i) assert.ok(fm - all[i - 1] > 0.39, `${region} ${fm}`); });
+    // Going round once with the seek button visits each of them.
+    let at = band(region)[0]; const seen = new Set<number>();
+    for (let i = 0; i < all.length; i++) seen.add((at = seek(region, at, 1)));
+    assert.equal(seen.size, all.length, region);
+  }
+});
+
+test('the van arrives in any weather, however badly it is steered, and never leaves the verge', () => {
+  const styles: ((t: number) => number)[] = [() => 0, () => 1, () => -1, (t) => Math.sign(Math.sin(t * 1.3)), (t) => Math.sin(t * 0.4)];
+  for (const sky of SKIES) for (const lane of [-1.7, 1.7]) for (const steer of styles) {
+    const d = new Drive(lane), { grip } = effects({ sky, strength: 1, wind: 1, auto: false });
+    let t = 0;
+    for (; d.z < TRIP && t < 400; t += DT) { d.update(DT, 1, steer(t), grip); assert.ok(Math.abs(d.off) < 7.6, `${sky} ${t}`); }
+    assert.ok(d.z >= TRIP, `${sky}: stuck at ${d.z.toFixed(0)} after ${t.toFixed(0)} s`);
+    if (steer === styles[0]) assert.ok(t < 90 && Math.abs(d.off) < 3.5, `${sky}: ${t} s, ${d.off}`);
+  }
+});
+
+test('each city has its own dial, and a radio saved before there were cities still works', () => {
+  const at = (region: 'Jakarta' | 'Yogyakarta', fm: number) => { const { station, clear } = tuned({ ...fresh.radio, region, fm }); return clear > 0.55 ? station.name : null; };
+  assert.equal(at('Jakarta', 88), 'Mustang FM');
+  assert.equal(at('Yogyakarta', 88), null);
+  assert.equal(at('Jakarta', 102.2), 'Prambors FM');
+  assert.equal(at('Yogyakarta', 95.8), 'Prambors FM Yogyakarta');
+  assert.equal(at('Jakarta', 99.9), 'Z Radio');
+  assert.equal(at('Yogyakarta', 99.9), 'Swadesi Adhiloka FM');
+  assert.deepEqual(parseSave('{"radio":{"on":true,"region":"Indonesia","fm":102.2,"volume":0.5}}').radio, { on: true, region: 'Jakarta', fm: 102.2, volume: 0.5, live: true });
+  assert.equal(parseSave('{"radio":{"region":"Scotland"}}').radio.region, 'Glasgow');
+});
+
+test('only secure addresses from the radio directory are played', () => {
+  assert.equal(safeStream({ url: 'https://radio.example/live' }), 'https://radio.example/live');
+  assert.equal(safeStream({ url: 'http://radio.example/live' }), 'https://radio.example/live');
+  for (const bad of [null, {}, { url: 7 }, { url: '' }, { url: 'javascript:alert(1)' }, { url: 'data:audio/mp3,x' }, { url: 'https://a:b@radio.example/' }]) assert.equal(safeStream(bad), null);
+  const ids = STATIONS.flatMap((s) => s.live ?? []);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every((id) => /^[0-9a-f-]{36}$/.test(id)));
+  for (const region of REGIONS) assert.ok(STATIONS.some((s) => s.region === region && s.live), region);
 });
