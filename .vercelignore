@@ -1,0 +1,6 @@
+# Only what the build needs goes to Vercel
+node_modules
+dist
+.claude
+models
+docs

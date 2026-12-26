@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cozy Camping and Fishing</title>
+<meta name="claude:search" content="A cozy 3D camping and fishing game for the browser. Take a camper van to Home Valley, Blossom Lake in Japan, Aurora Fjord in Norway and Turquoise Lagoon in the Philippines and Heather Loch in Scotland. Catch 18 kinds of fish, cook them at the campfire, take photos, meet friendly locals and pet Biscuit the dog. Works with keyboard, mouse or touch.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M2 16c6-9 15-9 21-2l7-5v14l-7-5c-6 7-15 7-21-2z' fill='%23d9743f'/></svg>">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The valley. Walk with W A S D, fish with click or Space."></canvas>
+
+<div id="tint" aria-hidden="true"></div>
+<div id="hud" hidden>
+  <p id="goal"></p>
+  <div id="tools">
+    <button id="open-book" type="button">Logbook <span id="count">0/18</span> <kbd>L</kbd></button>
+    <button id="open-map" type="button">Travel <kbd>T</kbd></button>
+    <button id="open-photo" type="button">Photo <kbd>P</kbd></button>
+    <button id="detail" type="button">Graphics: full</button>
+    <button id="mute" type="button" aria-pressed="false">Sound on <kbd>M</kbd></button>
+  </div>
+  <div id="reel" hidden>
+    <div class="line"><svg id="reel-fish" viewBox="0 0 60 30" aria-hidden="true"><g transform="translate(60 0) scale(-1 1)"><path d="M4 15C14 2 32 2 43 13L56 5V25L43 17C32 28 14 28 4 15Z" fill="#7f6a4d"/><path d="M6 17C16 27 31 26 41 17C30 20 17 20 6 17Z" fill="#b79f79"/><circle cx="13" cy="12.5" r="1.8" fill="#2b2622"/></g></svg></div>
+    <div class="tension"><i id="tension"></i></div>
+    <p id="reel-tip"></p>
+  </div>
+  <div id="pan" hidden>
+    <div class="heat"><i id="pan-mark"></i></div>
+    <p id="pan-tip" role="status"></p>
+  </div>
+  <div id="studio" role="group" aria-label="Photo mode" hidden>
+    <button id="photo-pose" type="button">Pose</button>
+    <button id="photo-filter" type="button">Colour</button>
+    <label>Zoom <input id="photo-zoom" type="range" min="1.5" max="10.5" step="0.1" value="6"></label>
+    <button id="photo-take" type="button">Take photo <kbd>Space</kbd></button>
+    <button id="photo-done" type="button">Done</button>
+  </div>
+  <div id="card" role="status" hidden></div>
+  <div id="stick" aria-hidden="true"><i id="knob"></i></div>
+  <button id="prompt" type="button" tabindex="-1" aria-live="polite"></button>
+</div>
+
+<dialog id="book" aria-labelledby="book-title">
+  <h2 id="book-title">Logbook</h2>
+  <div id="pages"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="map" aria-labelledby="map-title">
+  <h2 id="map-title">Where to?</h2>
+  <div id="trips"></div>
+  <form method="dialog"><button>Stay here</button></form>
+</dialog>
+
+<dialog id="kitchen" aria-labelledby="kitchen-title">
+  <h2 id="kitchen-title">What shall we cook?</h2>
+  <div id="dishes"></div>
+  <form method="dialog"><button>Not now</button></form>
+</dialog>
+
+<dialog id="shot" aria-labelledby="shot-title">
+  <h2 id="shot-title">Your photo</h2>
+  <img id="shot-img" alt="The photo you just took">
+  <p id="shot-tip" hidden>To keep it, right-click the picture, or press and hold it on a phone.</p>
+  <form method="dialog"><a id="shot-save" class="button">Save picture</a> <button id="shot-share" type="button" hidden>Share</button> <button>Back to the camera</button></form>
+</dialog>
+
+<div id="veil" role="status"></div>
+
+<main id="title">
+  <h1>Cozy Camping <br>and Fishing</h1>
+  <p>A tent, a camper van, a dog named Biscuit, and five quiet places to fish. Nothing here can go wrong.</p>
+  <button id="start" type="button" disabled>Packing the van...</button>
+  <dl class="keys">
+    <div><dt>W A S D</dt><dd>walk</dd></div>
+    <div><dt>Drag</dt><dd>look around</dd></div>
+    <div><dt>Click or Space</dt><dd>cast, hook, reel</dd></div>
+    <div><dt>E</dt><dd>talk, pick up, cook, sit</dd></div>
+    <div><dt>P</dt><dd>take a photo</dd></div>
+  </dl>
+  <dl class="taps">
+    <div><dt>Left thumb</dt><dd>walk</dd></div>
+    <div><dt>Drag</dt><dd>look around</dd></div>
+    <div><dt>Tap, then hold</dt><dd>cast, hook, reel</dd></div>
+  </dl>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

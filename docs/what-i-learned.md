@@ -1,0 +1,58 @@
+# What D-001 taught us about making games
+
+Written 2026-12-27, for you as the game maker. The numbers were measured on your computer (RTX 4060).
+The two sources are the [gamedev skills list](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) and the [Snyk article](https://snyk.io/articles/top-claude-skills-3d-modeling-game-dev-shader-programming/).
+
+## What got built
+
+A gentle fishing game grew from one valley with 6 fish into five campsites, 18 fish, 18 dishes, 10 locals, 12 hidden spots, photo mode, saving and touch controls. It is about 3,200 lines of code, and it builds into one 3.3 MB file.
+
+## The lesson with numbers: detail costs, so measure it
+
+A frame is one picture. At 60 pictures a second you have 16.7 ms to draw each one. Two things to count are **triangles** (how much shape is drawn) and **draw calls** (how many separate orders the graphics card gets).
+
+| Campsite | Triangles before | Full graphics now | Light graphics now | Draw calls before / full / light |
+|---|---|---|---|---|
+| Home Valley | 1,046k | 794k | 324k | 157 / 227 / 103 |
+| Japan | 964k | 745k | 309k | 241 / 259 / 108 |
+| Norway | 489k | 410k | 194k | 107 / 139 / 68 |
+| Philippines | 724k | 572k | 257k | 126 / 165 / 84 |
+| Scotland | new | 995k | 367k | new / 203 / 98 |
+
+- Full graphics now draws fewer triangles while showing more detail. The saving came from not drawing grass that is far away and skipping scenery behind the camera.
+- It was not free: full graphics makes more draw calls than before. Light graphics makes fewer.
+- Surface texture and cloud shadows are painted by small programs on the graphics card (shaders), so they add no triangles.
+- Phones start in light graphics. **That it runs well on a phone is still a guess.** Only a real phone can show it.
+
+## What went well
+
+- **The core came first.** The catch-a-fish loop worked before the pretty part.
+- **Rules live apart from pictures.** Fish, cooking and saves are plain code with 22 tests, so big visual changes did not break them.
+- **Places are data.** Scotland was mostly a new entry in `src/places.ts` plus its landmarks.
+- **Checks caught real problems:** stretched eyes, a fish standing on end in the pan, a photo tint that hid the picture, a title cut off on small screens.
+
+## What you could do better next time
+
+Each point says what the source advises, then what happened here. The link between them is my reading.
+
+1. **Let someone else play early.** The skills list says to play "cold" and note the first moment of confusion. Your own success criteria ask for 3 to 5 playtesters. So far there have been none, across three rounds of growth. A script can prove the game *can* be finished, not that it is *fun*.
+2. **Test on the weakest device you care about.** The list says to measure the release version on the target device and leave 20 to 30% spare on phones, because they slow down when hot. Everything here was measured on a strong graphics card.
+3. **Set a budget before adding detail.** The list says to choose a frame budget first, then change one thing at a time. We added detail first and measured second. Next time write it down first, for example "under 400k triangles and 100 draw calls on a phone".
+4. **Finish a small version, then freeze it.** Your notes list feature sprawl as a failure, and the baseline was never frozen. Scope grew four times in one day. It worked because each piece was small, but there was no moment to ask "is the small game good?"
+5. **Block out places in plain shapes first.** The level design skill says to build with grey boxes at true size and walk it before decorating. We decorated straight away, so nobody has judged whether the walks feel too long or too empty.
+6. **Fill in the one-page design.** The list suggests a short design page with starting numbers and a status for each feature. Your `gdd.md` is still a draft, "what happens in a 10-minute session" is unanswered, and `references.md` is empty. Those answers should decide what to add next.
+7. **Save versions.** The project has no commits of its own, so there is no way back to yesterday's version. This is the cheapest fix here.
+8. **Go easy on effects.** The game feel skill warns that too many small effects hurt. We now have petals, mist, glow, hearts and steam. Ask a playtester whether it feels calm or busy.
+9. **Read skills before installing them.** The Snyk article says to read the instructions and scripts of any skill first and to prefer known authors. We used both links as reading only and installed nothing. The article's own risk percentages do not agree with each other, so treat them as unverified.
+
+## Your next five exercises
+
+1. **Watch one friend play for 10 minutes without helping.** Write down where they first stop or ask something. Fix only that.
+2. **Play it on your phone for 10 minutes.** Note whether it stutters, gets hot, or a button is hard to press.
+3. **Change one number and feel it.** In `src/rules.ts`, change `EASE_SPEED` (how fast the line relaxes when you let go), play, then change it back. This is how game feel is learned.
+4. **Add one fish yourself.** Copy an entry in `FISH` and its dish in `DISHES`, run `npm test`, and catch it.
+5. **Write the 10-minute session** in `gdd.md`: what a new player does in minutes 1, 3, 5 and 10, and why they smile.
+
+## Not tested yet
+
+A real phone, a weak laptop, other people, sound by ear, and saving a photo on the shared page.
