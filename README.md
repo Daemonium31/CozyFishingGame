@@ -2,6 +2,8 @@
 
 A gentle 3D camping and fishing game for the browser.
 
+**Play it: https://daemonium31.github.io/CozyFishingGame/**
+
 ```
 npm install
 npm run dev      play while working on it (http://localhost:5173)
@@ -29,14 +31,18 @@ The Graphics button switches between full and light. Phones start in light, whic
 
 The radio uses real station names and plays their own live streams, found through the free [Radio Browser](https://www.radio-browser.info) directory.
 
-- It works with `npm run dev` and on a normal website such as Vercel. On a shared claude.ai page, live radio is blocked and the game plays its own music.
+- It works with `npm run dev` and on a normal website such as GitHub Pages. On a shared claude.ai page, live radio is blocked and the game plays its own music.
 - Stations may limit who can use their stream. Ask them before a public or paid release.
 - Each live station also has a `url`, a backup for when the directory cannot help. Update it if a station goes quiet.
 - To find a station's `live` number, search for it on radio-browser.info; it is the long id in the page address. Not every stream works in a browser.
 
-## Putting it on Vercel
+## Putting it online
 
-Run these from this folder. The first one asks you to log in and name the project.
+Every push to `main` tests, builds and updates the game on GitHub Pages (`.github/workflows/pages.yml`). If a test fails, the old version stays up.
+
+To use Vercel instead:
+
+Run the lines below from this folder. The first one asks you to log in and name the project.
 
 ```
 npx vercel          first time: this already goes live
