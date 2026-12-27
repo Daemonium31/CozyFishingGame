@@ -47,7 +47,7 @@ This section wins where it differs from the text above.
 - **Photo mode:** poses, colours and zoom; the picture can be saved.
 - **Fifth place:** Heather Loch, Scotland, with three fish, two locals and three hidden spots.
 - **Look:** surface textures, wave textures, cloud shadows, mist and light beams, and faces and held items for people.
-- **Graphics:** full or light. Touch screens start in light.
+- **Graphics:** full or light. Touch screens start in light. When slow, the game lowers sharpness first, then switches to light, unless you chose the graphics yourself.
 
 ## Update, 2026-12-27 (third): first person, richer surfaces, smoother movement
 

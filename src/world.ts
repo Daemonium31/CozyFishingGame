@@ -3,6 +3,7 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 import { deckHeight, heightAt, walkable, WORLD_SIZE } from './terrain';
 import { mix, noise, smooth, streamX, VAN, type Place, type Spot, type TreeKind } from './places';
 import { air, box, build, contactShadows, cyl, dress, leaves, lit, refill, veils, type Field, lump, part, place, shade, soft, solid, waves, type Vec3 } from './art';
+import { packed } from './film';
 import { createFire } from './flame';
 import type { Stage } from './weather';
 import { Animal, Person } from './characters';
@@ -102,6 +103,14 @@ function water(p: Place) {
   for (let i = 0; i < all.length; i += 3)
     if (Math.max(depth[all[i]], depth[all[i + 1]], depth[all[i + 2]]) > -0.3) wet.push(all[i], all[i + 1], all[i + 2]);
   geo.setIndex(wet);
+  // Boxes around the wet parts, to tell whether any water is in view
+  const pools = new Map<string, THREE.Box3>(), corner = new THREE.Vector3();
+  for (const i of wet) {
+    const key = `${Math.floor(pos.getX(i) / 20)},${Math.floor(pos.getY(i) / 20)}`;
+    if (!pools.has(key)) pools.set(key, new THREE.Box3());
+    pools.get(key)!.expandByPoint(corner.set(pos.getX(i), 0, -pos.getY(i)));
+  }
+  for (const b of pools.values()) b.expandByScalar(1.5);
   geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
   geo.setAttribute('flow', new THREE.BufferAttribute(flow, 1));
   const color = (v: string) => ({ value: new THREE.Color(v) });
@@ -186,10 +195,12 @@ function water(p: Place) {
   });
   const reflect = mirror.onBeforeRender;
   mirror.onBeforeRender = () => { /* drawn on its own, before the frame: see `prepare` below */ };
+  mirror.getRenderTarget().resolveDepthBuffer = false;
+  Object.assign(mirror.getRenderTarget().texture, packed);
   mirror.material = mat;
   mirror.rotation.x = -Math.PI / 2;
   mirror.renderOrder = 1;
-  if (!p.sound.waves) return { sheets: [mirror], mirror, reflect };
+  if (!p.sound.waves) return { sheets: [mirror], mirror, reflect, pools: [...pools.values()] };
   // Open water carries on past the edge of the land, out into the haze.
   const far = new THREE.CircleGeometry(290, 48), n = far.attributes.position.count;
   far.setAttribute('depth', new THREE.BufferAttribute(new Float32Array(n).fill(2.2), 1));
@@ -197,7 +208,7 @@ function water(p: Place) {
   const sea = new THREE.Mesh(far, mat);
   sea.position.y = -0.7;
   sea.rotation.x = -Math.PI / 2;
-  return { sheets: [mirror, sea], mirror, reflect };
+  return { sheets: [mirror, sea], mirror, reflect, pools: [new THREE.Box3(new THREE.Vector3(-290, -0.7, -290), new THREE.Vector3(290, 0, 290))] };
 }
 
 export function sky(p: Place) {
@@ -206,7 +217,8 @@ export function sky(p: Place) {
     side: THREE.BackSide, depthWrite: false,
     uniforms: { uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uZenith: color(p.sky.zenith), uGlow: color(p.sky.glow), uNight: { value: p.sky.night ? 1 : 0 }, uTime: time, uSurface: air.uSurface, uGrey: { value: 0 }, uFlash: { value: 0 }, uDeck: { value: new THREE.Color() } },
     vertexShader: `varying vec3 vDir;
-      void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      // As far away as can be, so it can be drawn last, only where nothing covers it
+      void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position.z = gl_Position.w * .99999; }`,
     fragmentShader: `uniform vec3 uSun, uHaze, uZenith, uGlow, uDeck; uniform float uTime, uNight, uGrey, uFlash; uniform sampler2D uSurface; varying vec3 vDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.99, 78.23, 37.72))) * 43758.55); }
       void main() {
@@ -240,7 +252,7 @@ export function sky(p: Place) {
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 20), mat);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -2;
+  mesh.renderOrder = 1;
   return mesh;
 }
 
@@ -544,11 +556,14 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.normalBias = 0.06;
+  // Redrawn only when asked: see `prepare` and `update`
+  sun.shadow.autoUpdate = false;
   Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 130 });
   root.add(sun, sun.target);
 
-  let light = false, lastX = Infinity, lastZ = Infinity;
-  const facing = new THREE.Vector3(), faced = new THREE.Vector3();
+  let light = false, lastX = Infinity, lastZ = Infinity, beat = false, mirrored = false;
+  const mirrorEye = new THREE.Quaternion(), stood = new THREE.Vector3();
+  const facing = new THREE.Vector3(), faced = new THREE.Vector3(), seen = new THREE.Frustum(), lens = new THREE.Matrix4();
   const shadows = contactShadows(24);
   root.add(shadows.mesh);
 
@@ -843,7 +858,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       sun.shadow.mapSize.setScalar(on ? 1024 : 2048);
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
-      sun.shadow.autoUpdate = !on;
+      sun.shadow.needsUpdate = true;
       const reach = on ? 28 : 38;
       Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach });
       sun.shadow.camera.updateProjectionMatrix();
@@ -863,9 +878,18 @@ export function createWorld(scene: THREE.Scene, p: Place) {
         for (const f of fields) refill(f, x, z, air.uReach.value + 3, { x: camera.position.x, z: camera.position.z, dx: facing.x, dz: facing.z });
       }
       if (light) return;
+      // Shadows and mirror take turns, one per frame. Walking or turning would show it, so then they keep up.
+      beat = !beat;
+      if (beat || stood.distanceToSquared(air.uFoot.value) > 1e-6) sun.shadow.needsUpdate = true;
+      stood.copy(air.uFoot.value);
+      camera.updateMatrixWorld();
+      seen.setFromProjectionMatrix(lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const wet = lake.pools.some((b) => seen.intersectsBox(b));
+      if (!wet || (beat && mirrored && camera.quaternion.angleTo(mirrorEye) < 0.02)) { mirrored &&= wet; return; }
+      mirrored = true;
+      mirrorEye.copy(camera.quaternion);
       const skip = [...fields.filter((f) => f.reach !== CROWN).map((f) => f.mesh), ...lake.sheets, ...haze, motes, ...shoal.map((s) => s.m)].filter((o) => o.visible);
       for (const o of skip) o.visible = false;
-      camera.updateMatrixWorld();
       lake.mirror.updateMatrixWorld();
       reflect.call(lake.mirror, renderer, scene, camera);
       for (const o of skip) o.visible = true;

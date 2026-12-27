@@ -25,7 +25,7 @@ npm run pack     rebuild src/assets/models.glb after changing the model list in 
 Controls: WASD to walk, Shift to jog, drag to look, Space to fish, E to talk, pick up, cook or sit, P for photos.
 C chooses the weather, R opens the radio. In the van: W and S for speed, A and D to steer, Space for the horn.
 V switches to first person: the mouse looks around, A and D step sideways, Esc frees the mouse.
-The Graphics button switches between full and light. Phones start in light, which leaves out the mirrored water, loose leaves and close-up grass.
+The Graphics button switches between full and light. Phones start in light, which leaves out the mirrored water, loose leaves and close-up grass. On a slow computer the game first lowers the sharpness, then switches to light.
 
 The radio uses real station names and plays their own live streams, found through the free [Radio Browser](https://www.radio-browser.info) directory.
 

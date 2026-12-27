@@ -1,9 +1,5 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { createFilm } from './film';
 import { Cooking, DISHES, effects, FISH, Fishing, KINDS_FOR_BRIDGE, outlook, SKIES, SKY_NAMES, STICKS_FOR_FIRE, type Fish, type Sky } from './rules';
 import { band, CITIES, REGIONS, seek, STATIONS, tuned, type Region } from './stations';
 import { createWeather } from './weather';
@@ -31,25 +27,7 @@ renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.22;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
-composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.6, 1));
-composer.addPass(new OutputPass());
-// A last touch, like a photographer's: deeper shadows, warmer lights, quiet corners.
-composer.addPass(new ShaderPass({
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-    void main() {
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
-      float l = dot(c, vec3(.3, .59, .11));
-      c = mix(vec3(l), c, 1.1);
-      c = mix(c, c * c * (3. - 2. * c), .28);
-      c += mix(vec3(-.012, -.004, .02), vec3(.022, .008, -.016), smoothstep(.15, .8, l));
-      vec2 q = vUv - .5;
-      gl_FragColor = vec4(c * (1. - dot(q, q) * .34), 1.);
-    }`,
-}));
+const film = createFilm(renderer);
 
 const saved = load();
 setPlace(placeById(saved.at)!);
@@ -1157,10 +1135,9 @@ function resize() {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
-  composer.setPixelRatio(ratio);
-  composer.setSize(innerWidth, innerHeight);
+  film.setSize(canvas.width, canvas.height);
 }
-function draw() { if (!road) world.prepare(renderer, camera); if (glow) composer.render(); else renderer.render(scene, camera); }
+function draw() { if (!road) world.prepare(renderer, camera); if (glow) film.render(scene, camera); else renderer.render(scene, camera); }
 addEventListener('resize', resize);
 /** Full: glow, sharp picture, long grass. Light: none of the glow, fewer pixels, short grass range. */
 function setDetail(on: boolean) {
@@ -1182,14 +1159,15 @@ renderer.setAnimationLoop(() => {
   const raw = Math.max(timer.getDelta(), 0);
   step(Math.min(raw, 0.1));
   draw();
-  // Slow machine: switch to light graphics first, then lower the resolution a notch at a time, never below 0.6.
+  // Slow machine: first give up the extra sharpness, then switch to light graphics, then lower the resolution a notch at a time, never below 0.6.
   slowTime += raw;
   if (++slowFrames === 45) {
     // Two slow stretches in a row, because the first seconds in a new place are always busy.
     slowRuns = slowTime / 45 > 1 / 24 && slowTime < 15 ? slowRuns + 1 : 0;
     if (slowRuns > 1) {
       slowRuns = 0;
-      if (!light && chosen === null) setDetail(true);
+      if (ratio > 1) { ratio = Math.max(1, ratio * 0.8); resize(); }
+      else if (!light && chosen === null) setDetail(true);
       else if (ratio > 0.6) { ratio = Math.max(0.6, ratio * 0.8); resize(); }
     }
     slowTime = slowFrames = 0;
