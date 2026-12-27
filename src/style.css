@@ -20,6 +20,8 @@
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
+/* No pull-to-refresh and no zoom on a double tap, which would interrupt the game. */
+html { overscroll-behavior: none; touch-action: manipulation; }
 body { height: 100dvh; overflow: hidden; background: #a9c4c4; user-select: none; -webkit-user-select: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 button { font: inherit; font-weight: 600; color: inherit; background: var(--dent); border: 0; border-radius: 8px; padding: .45em .9em; cursor: pointer; }
@@ -233,7 +235,7 @@ dialog form button:hover, .button:hover { background: var(--kettle-light); }
   #goal { top: var(--bar); left: 0; right: 0; max-width: none; padding: .5rem 1.2rem .75rem; border-radius: 0 0 14px 14px; text-align: center; }
   #goal.read { transform: translateY(calc(-101% - var(--bar))); }
   /* Below the open menu, so neither covers the other */
-  #hud:has(#more:popover-open) #goal { top: calc(var(--bar) + 18.2rem); left: 1rem; right: 1rem; border-radius: 14px; padding-top: .75rem; transition: none; }
+  #hud:has(#more:popover-open) #goal { top: calc(var(--bar) + 20.9rem); left: 1rem; right: 1rem; border-radius: 14px; padding-top: .75rem; transition: none; }
   #card { top: auto; bottom: 10rem; right: 50%; translate: 50%; }
   dialog form button { min-height: 2.7rem; }
   #regions span { flex-basis: 100%; margin-bottom: -.2rem; }

@@ -34,7 +34,7 @@ const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
 const film = createFilm(renderer);
 
 setPlace(placeById(saved.at)!);
-let world = createWorld(scene, place);
+let world = createWorld(scene, place, canvasSmooths);
 /** While you drive, there is a road instead of a campsite. */
 let road: Road | null = null;
 const forecast = saved.weather, dial = saved.radio, records = saved.records;
@@ -592,7 +592,7 @@ async function travel(to: PlaceId, direct = false) {
 async function arriveAt(next: Place) {
   sound?.park();
   const same = next === place;
-  await change(road ? 'Parking under the trees...' : `Driving to ${next.name}...`, () => {
+  await change(road ? 'Parking under the trees...' : same ? 'Growing the grass...' : `Driving to ${next.name}...`, () => {
     if (road) road.dispose(); else world.dispose();
     road = null;
     scene.add(dog.rig.group);
@@ -602,7 +602,7 @@ async function arriveAt(next: Place) {
     hint = '';
     setPlace(next);
     rowing = low = swam = false;
-    world = createWorld(scene, next);
+    world = createWorld(scene, next, light);
     settle();
     arrive();
     heading = -Math.PI / 2;
@@ -946,7 +946,27 @@ $('dishes').addEventListener('click', (e) => {
   $<HTMLDialogElement>('kitchen').close();
   cook(id);
 });
-$('detail').addEventListener('click', () => { chosen = !light; setDetail(chosen); save(); });
+$('detail').addEventListener('click', () => {
+  chosen = !light;
+  setDetail(chosen);
+  save();
+  // What light graphics left out has to be planted first.
+  if (!light && world.lean) void travel(place.id, true);
+});
+// A phone may take the picture away while you are in another app. The shadows are not drawn again by themselves.
+canvas.addEventListener('webglcontextrestored', () => setDetail(light));
+// Full screen, and on its side where the phone allows that. An iPhone only does it from the home screen.
+const page = document.documentElement, whole = $('whole'), iPhone = touch && !page.requestFullscreen;
+whole.hidden = !(document.fullscreenEnabled || (iPhone && self === top)) || matchMedia('(display-mode: standalone)').matches;
+async function fillScreen() {
+  if (iPhone) return say('Tap Share, then Add to Home Screen. Opened from there, the game fills the screen.', 9);
+  if (document.fullscreenElement) return document.exitFullscreen();
+  await page.requestFullscreen({ navigationUI: 'hide' });
+  if (touch) await (screen.orientation as ScreenOrientation & { lock?: (to: string) => Promise<void> }).lock?.('landscape');
+}
+const tryFill = () => { fillScreen().catch(() => { /* the browser said no, and the game plays fine in its window */ }); };
+whole.addEventListener('click', tryFill);
+document.addEventListener('fullscreenchange', () => setText(whole, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
 for (const id of ['book', 'map', 'kitchen', 'shot', 'sky', 'radio']) $(id).addEventListener('close', () => canvas.focus());
 $('trips').addEventListener('click', (e) => {
   const to = (e.target as Element).closest<HTMLElement>('[data-place]')?.dataset.place;
@@ -958,6 +978,7 @@ $('start').addEventListener('click', () => {
   if (playing) return;
   playing = true;
   sound = createSound();
+  if (touch && !whole.hidden && !iPhone) tryFill();
   $('title').classList.add('gone');
   showView();
   resize();
@@ -1355,7 +1376,11 @@ setDetail(light);
 let slowTime = 0, slowFrames = 0, slowRuns = 0;
 const timer = new THREE.Timer();
 timer.connect(document);
-renderer.setAnimationLoop(() => {
+let drawn = 0;
+renderer.setAnimationLoop((now) => {
+  // A 120 Hz phone would draw everything twice as often, for heat and an empty battery. At 90 Hz every frame still counts.
+  if (touch && now - drawn < 10) return;
+  drawn = now;
   timer.update();
   const raw = Math.max(timer.getDelta(), 0);
   step(Math.min(raw, 0.1));

@@ -31,6 +31,8 @@ Walk into the water to swim. E by the boat gets you in, W A S D rows, Space cast
 E beside a rock, boulder, trunk or stump sits you down, and any step gets you up. Weather, radio, photos, first person, graphics and sound are under Menu.
 C chooses the weather, R opens the radio. In the van: W and S for speed, A and D to steer, Space for the horn.
 V switches to first person: the mouse looks around, A and D step sideways, Esc frees the mouse.
+On a phone the game goes full screen and turns sideways when you step outside, where the browser allows it. Menu, then Full screen, switches it on or off on any device. On an iPhone, use Share, then Add to Home Screen, and open it from there.
+
 The Graphics button switches between full and light. Phones start in light, which leaves out the mirrored water, loose leaves and close-up grass. On a slow computer the game first lowers the sharpness, then switches to light.
 
 The radio uses real station names and plays their own live streams, found through the free [Radio Browser](https://www.radio-browser.info) directory.

@@ -94,13 +94,14 @@ function ground(paint: ReturnType<typeof painter>, trunks: Trunk[]) {
 /** Rings on the water: x, z, how wide the ring is, how strong. The box holds them all, so water outside it does no work. */
 const RIPPLES = 8, ripples = { value: Array.from({ length: RIPPLES }, () => new THREE.Vector4()) }, rippled = { value: new THREE.Vector4() };
 
-function water(p: Place) {
+/** `land` is the ground on the same grid, so its heights need not be worked out again. */
+function water(p: Place, land: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
   // Lies in the XY plane and is laid flat by turning the mesh, because the mirror expects that.
   const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 180, 180);
   const pos = geo.attributes.position, depth = new Float32Array(pos.count), flow = new Float32Array(pos.count), runs = p.waters.filter((w) => w.runs), still = p.waters.filter((w) => !w.runs);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = -pos.getY(i);
-    depth[i] = -heightAt(x, z);
+    depth[i] = -land.getY(i);
     // The current is strongest in a river, and dies away where it meets still water.
     flow[i] = (1 - smooth(1.5, 5.5, Math.min(...runs.map((w) => w.near(x, z))))) * still.reduce((k, w) => k * smooth(-4, 1, w.near(x, z)), 1);
   }
@@ -311,7 +312,8 @@ export const tuft = (tall: number, w: number, n: number) => {
   return shade(g, 0.6, 1.42);
 };
 
-function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>) {
+/** `lean` leaves out what light graphics never shows. Most of the work of building a place goes into that. */
+function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>, lean: boolean) {
   const trunks: Trunk[] = [], fields: Field[] = [], perches: Perch[] = [], o = new THREE.Object3D(), tint = new THREE.Color();
   const keep: { x: number; z: number }[] = [...p.spots, ...p.locals, VAN];
   const clear = (x: number, z: number, room: number) => Math.hypot(x, z) > 7.5 + room && pathDistance(p, x, z) > 1.4 + room
@@ -320,6 +322,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
   /** Scatters copies of one shape. With `near`, only copies around the player are drawn, out to that many times the reach of the grass. */
   function scatter(geo: THREE.BufferGeometry, mat: THREE.Material, count: number, size: readonly [number, number], fits: (x: number, z: number, h: number) => boolean,
     opt: { shadows?: boolean; matchGround?: boolean; reach?: number; lift?: number; near?: number; rich?: boolean; coat?: THREE.BufferGeometry | null; seat?: string; placed?: (x: number, z: number, s: number) => void } = {}) {
+    if (lean && opt.rich) return;
     const box = opt.seat && new THREE.Box3().setFromBufferAttribute(geo.attributes.position as THREE.BufferAttribute), pos = geo.attributes.position.array;
     const spots: Field['spots'] = [];
     for (let tries = 0; spots.length < count && tries < count * 40; tries++) {
@@ -373,7 +376,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
       && (Math.hypot(x, z) > p.size - 2 || noise(x * 0.05 + 20, z * 0.05) > (palms ? 0.3 : 0.42)
         // Willows and bamboo keep to the water's edge.
         || t.kind === 'willow' || t.kind === 'bamboo') && (t.kind !== 'willow' || p.waters.some((w) => w.near(x, z) < 8)),
-      { shadows: true, coat: t.kind === 'palm' || t.kind === 'bamboo' ? null : leaves(tree, low ? 260 : 2200, low ? 0.09 : t.kind.toLowerCase().includes('pine') ? 0.2 : 0.17), placed: (x, z, s) => trunks.push({ x, z, r: r * s + 0.25 }) });
+      { shadows: true, coat: lean || t.kind === 'palm' || t.kind === 'bamboo' ? null : leaves(tree, low ? 260 : 2200, low ? 0.09 : t.kind.toLowerCase().includes('pine') ? 0.2 : 0.17), placed: (x, z, s) => trunks.push({ x, z, r: r * s + 0.25 }) });
   }
 
   const snowy = p.id === 'norway';
@@ -386,7 +389,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
     ['Plant_1', 0.4, 90, { Green: '#7fae58' }], ['Plant_3', 0.65, 70, { DarkGreen: '#5f9a5a' }], ['Plant_5', 0.8, 45, { Yellow: '#c5cf6c', Pink: p.flowers[2] }],
     ['Flowers', 0.6, 120, { Green: '#7fae58', Cyan: p.flowers[0], Yellow: '#ffd86b' }], ['WoodLog_Moss', 0.55, 9, { Green: '#7fae58' }], ['TreeStump_Moss', 0.55, 14, { Green: '#7fae58' }],
   ];
-  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { coat: m.startsWith('Bush') ? leaves(shape(m, tall, colors), 420, 0.085) : null, shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45, seat: m.includes('Log') ? 'log' : m.includes('Stump') ? 'stump' : undefined });
+  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { coat: !lean && m.startsWith('Bush') ? leaves(shape(m, tall, colors), 420, 0.085) : null, shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45, seat: m.includes('Log') ? 'log' : m.includes('Stump') ? 'stump' : undefined });
 
   // Grass takes the colour of the ground beneath it and lightens toward the tips.
   if (!snowy) for (const [n, reach] of [[9000, 92], [5000, 34]]) scatter(tuft(0.42, 0.042, 6), grassy, n, [0.6, 1.5], (x, z, h) => h > (palms ? 1.5 : 0.75) && h < 14 && Math.hypot(x, z) > 4.6 && Math.hypot(x + 3.6, z + 2.9) > 1.9 && Math.hypot(x - 4.4, z + 4.6) > 2.3 && Math.hypot(x - VAN.x, z - VAN.z) > 2 && pathDistance(p, x, z) > 1.1 && noise(x * 0.13, z * 0.13 + 50) > 0.28, { matchGround: true, reach, near: 1 });
@@ -575,16 +578,16 @@ export function mood(p: Place) {
   air.uSunGlow.value.set(p.sky.light).multiplyScalar(p.sky.night ? 0.3 : 1);
 }
 
-export function createWorld(scene: THREE.Scene, p: Place) {
+export function createWorld(scene: THREE.Scene, p: Place, lean: boolean) {
   seed = 7 + p.id.length * 31;
   const root = new THREE.Group();
   scene.add(root);
   scene.fog = new THREE.Fog(p.sky.haze, ...p.sky.fog);
   const sunDir = new THREE.Vector3(...p.sky.sun).normalize(), dome = sky(p), paint = painter(p);
-  const { trunks, fields, perches } = plants(root, p, paint);
-  const lake = water(p);
+  const { trunks, fields, perches } = plants(root, p, paint, lean);
+  const land = ground(paint, trunks), lake = water(p, land[0].geometry.attributes.position);
   const reflect = lake.reflect as unknown as (this: Reflector, r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) => void;
-  root.add(dome, ...ground(paint, trunks), ...lake.sheets);
+  root.add(dome, ...land, ...lake.sheets);
   const hemi = new THREE.HemisphereLight(p.sky.above, p.sky.below, p.sky.fill);
   root.add(hemi);
   // Sky light from the far side, so shaded faces keep their shape
@@ -918,7 +921,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       // Whoever moves would leave their shadow behind, so they keep only the soft patch under them.
       for (const who of [...people.map((w) => w.who.group), ...animals.map((a) => a.rig.group), ...(swimmer ? [swimmer.group] : [])]) castsShadow(who, !on);
     },
-    place: p, trunks, perches, log, sticks, people, ripple,
+    place: p, lean, trunks, perches, log, sticks, people, ripple,
     /** Before each frame: plants what the camera can see, then draws what the water mirrors. Grass, mist and specks are left out: nobody misses them in a rippled picture. */
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const { x, z } = air.uFoot.value;
