@@ -6,7 +6,7 @@ import { addresses, safeStream } from './live';
 import { band, REGIONS, seek, STATIONS, tuned } from './stations';
 import { Drive, TRIP } from './drive';
 import { halfView, PLACES, VAN } from './places';
-import { findCast, setPlace, walkable } from './terrain';
+import { findCast, landing, sailable, setPlace, walkable, wet } from './terrain';
 
 const none = new Set<string>();
 const DT = 1 / 60;
@@ -122,12 +122,34 @@ for (const p of PLACES) {
   test(`${p.id}: every water can be fished, and camp is too far away`, () => {
     setPlace(p);
     assert.equal(findCast(0, 0, 0), null);
-    const seen = new Set<string>();
+    const seen = new Set<unknown>();
     for (let x = -60; x <= 60; x += 2) for (let z = -60; z <= 60; z += 2)
       if (walkable(x, z, true)) seen.add(findCast(x, z, 0)?.water ?? '');
-    for (const w of p.waters) assert.ok(seen.has(w.kind), w.kind);
+    for (const w of p.waters) assert.ok(seen.has(w.fish ?? w.kind), String(w.fish ?? w.kind));
   });
 }
+
+for (const p of PLACES) test(`${p.id}: the boat gets everywhere, and always back to land`, () => {
+  setPlace(p);
+  const free = () => true, start: [number, number] = [...p.boat], seen = new Set<string>(), queue = [start];
+  assert.ok(sailable(...start, 0) && landing(...start, free), 'you can board from the shore');
+  for (let cell = queue.pop(); cell; cell = queue.pop()) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const next: [number, number] = [cell[0] + dx, cell[1] + dz], key = next.map(Math.round).join();
+    if (seen.has(key) || !sailable(...next, Math.atan2(dx, dz))) continue;
+    seen.add(key);
+    queue.push(next);
+  }
+  // Every water but a closed garden pond joins up with the boat's own.
+  for (const w of p.waters) {
+    const joined = [...seen].some((k) => { const [x, z] = k.split(',').map(Number); return w.near(x, z) < -1.5; });
+    assert.equal(joined, !w.fish?.includes('koi'), String(w.fish ?? w.kind));
+  }
+  for (const w of p.waters) for (const id of w.fish ?? []) assert.ok(FISH.some((f) => f.id === id), id);
+  // Whatever the weather, somebody bites.
+  for (const w of p.waters) for (const sky of SKIES) assert.ok(pickFish(w.fish ?? w.kind, none, () => 0.99, { ...FINE, sky }));
+  assert.ok(wet(...start) && !walkable(...start, false));
+  assert.ok(!wet(0, 0));
+});
 
 test('home: the far side opens only when the bridge is mended', () => {
   setPlace(PLACES[0]);

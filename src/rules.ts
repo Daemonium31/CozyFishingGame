@@ -142,8 +142,8 @@ const REEL_SPEED = 0.26;
 const EASE_SPEED = 0.8;
 
 /** Kinds not caught yet bite three times as often, so the logbook fills without grinding. */
-export function pickFish(water: Water, found: ReadonlySet<string>, rng: () => number, weather: Forecast = FINE): Fish {
-  const here = FISH.filter((f) => f.water === water && (!f.when || f.when.includes(weather.sky))), { shy } = effects(weather);
+export function pickFish(water: Water | readonly string[], found: ReadonlySet<string>, rng: () => number, weather: Forecast = FINE): Fish {
+  const here = FISH.filter((f) => (typeof water === 'string' ? f.water === water : water.includes(f.id)) && (!f.when || f.when.includes(weather.sky))), { shy } = effects(weather);
   // In its own weather a fish is easy to meet, since that weather may not last.
   const weight = (f: Fish) => (f.when ? 6 : f.weight < 2 ? f.weight * shy : f.weight) * (found.has(f.id) ? 1 : 3);
   let roll = rng() * here.reduce((sum, f) => sum + weight(f), 0);
@@ -166,7 +166,7 @@ export class Fishing {
 
   constructor(private rng: () => number = Math.random) {}
 
-  cast(water: Water, found: ReadonlySet<string>) {
+  cast(water: Water | readonly string[], found: ReadonlySet<string>) {
     if (this.phase !== 'idle') return;
     this.fish = pickFish(water, found, this.rng, this.weather);
     this.length = lengthOf(this.fish, this.rng(), this.rng());

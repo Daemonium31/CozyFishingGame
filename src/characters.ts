@@ -13,6 +13,7 @@ export interface Pose {
   /** How far the hands turn in toward each other. */
   inward?: number;
   /** Leaning into a turn. */ tilt?: number;
+  /** Lying forward in the water, in radians. */ swim?: number;
 }
 export const REST: Pose = { walk: 0, sit: false, right: 0, left: 0, look: 0 };
 
@@ -173,6 +174,8 @@ export class Person {
     // Hips swing with each step, and the whole body leans into a turn.
     this.hips.rotation.y += (s * 0.16 - this.hips.rotation.y) * k;
     this.hips.rotation.z += ((p.tilt ?? 0) - this.hips.rotation.z) * k * 0.5;
+    this.hips.rotation.x += ((p.swim ?? 0) - this.hips.rotation.x) * k;
+    this.hips.position.z = -0.95 * Math.sin(this.hips.rotation.x);
     this.hips.position.y += (this.hipRest + drop - this.hips.position.y) * k;
     // A quick blink every few seconds, now and then a double one.
     const blink = this.time % 4.1;
@@ -259,9 +262,9 @@ export class Dog {
       neck.attach(m);
     }
   }
-  update(dt: number, player: THREE.Vector3, heading: number, height: (x: number, z: number) => number, canStand: (x: number, z: number) => boolean) {
+  update(dt: number, player: THREE.Vector3, heading: number, height: (x: number, z: number) => number, canStand: (x: number, z: number) => boolean, room = 1.1) {
     const p = this.rig.group.position;
-    const tx = player.x - Math.sin(heading) * 1.1 + Math.cos(heading) * 1.1, tz = player.z - Math.cos(heading) * 1.1 - Math.sin(heading) * 1.1;
+    const tx = player.x - Math.sin(heading) * room + Math.cos(heading) * room, tz = player.z - Math.cos(heading) * room - Math.sin(heading) * room;
     const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
     if (d > 14) p.set(player.x, 0, player.z);
     else if (d > (this.moving ? 0.5 : 1.8)) {
@@ -274,6 +277,14 @@ export class Dog {
     p.y = height(p.x, p.z);
     const g = this.rig.group.rotation;
     g.y += Math.atan2(Math.sin(this.heading - g.y), Math.cos(this.heading - g.y)) * damp(8, dt);
+    this.rig.update(dt);
+  }
+  /** Rides along at a spot in the boat. */
+  ride(dt: number, spot: THREE.Vector3, heading: number) {
+    this.rig.group.position.copy(spot);
+    this.rig.group.rotation.y = this.heading = heading;
+    this.moving = false;
+    this.rig.play('Idle_2');
     this.rig.update(dt);
   }
   private moving = false;

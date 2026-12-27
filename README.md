@@ -12,7 +12,8 @@ npm run build    make dist/index.html: the whole game in one file, ready to shar
 npm run pack     rebuild src/assets/models.glb after changing the model list in tools/
 ```
 
-- `src/places.ts`: the five campsites. Add a place here.
+- `src/places.ts`: the five campsites. Add a place here, or water with `river(...)` and `pool(...)`.
+- `src/terrain.ts`: the shape of the land, and where you can walk, swim, row and cast.
 - `src/rules.ts`: fish, dishes, weather effects, and how fishing and cooking work.
 - `src/fish.ts`: the shape, colours and markings of each real species.
 - `src/weather.ts`, `src/flame.ts`: rain, snow, lightning and fog; the campfire.
@@ -25,6 +26,7 @@ npm run pack     rebuild src/assets/models.glb after changing the model list in 
 - `src/main.ts`: player, camera, controls and screens.
 
 Controls: WASD to walk, Shift to jog, drag to look, Space to fish, E to talk, pick up, cook or sit, P for photos.
+Walk into the water to swim. E by the boat gets you in, W A S D rows, Space casts from it, E takes you ashore.
 C chooses the weather, R opens the radio. In the van: W and S for speed, A and D to steer, Space for the horn.
 V switches to first person: the mouse looks around, A and D step sideways, Esc frees the mouse.
 The Graphics button switches between full and light. Phones start in light, which leaves out the mirrored water, loose leaves and close-up grass. On a slow computer the game first lowers the sharpness, then switches to light.

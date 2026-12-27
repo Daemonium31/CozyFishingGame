@@ -22,6 +22,8 @@ export function noise(x: number, z: number) {
 
 export interface WaterBody {
   kind: Water;
+  /** Which fish live here, where it is not simply everyone of its `kind`. */ fish?: string[];
+  /** Moving water: it streams along the place's `flow` and can be heard. */ runs?: boolean;
   bed: number;
   /** 0 is open water, 1 is dry land. */
   land: (x: number, z: number) => number;
@@ -47,6 +49,10 @@ export interface Place {
   country: string;
   blurb: string;
   waters: WaterBody[];
+  /** Which way the rivers here run. */
+  flow: XZ;
+  /** Where the boat waits. */
+  boat: XZ;
   /** How far from camp you can walk, and how tall the hills beyond are. */
   size: number;
   rim: number;
@@ -80,9 +86,38 @@ const pond = { x: -30, z: 6, r: 14 };
 export const streamX = (z: number) => 24 + 7 * Math.sin(z * 0.045) + 3 * Math.sin(z * 0.11);
 const wobble = (x: number, z: number, size: number) => (noise(x * 0.1 + 60, z * 0.1) - 0.5) * size;
 
+/** A river through the given points, bending smoothly, `half` as wide to each side. */
+function river(points: XZ[], half: number, fish: string[], bed = -1.4): WaterBody {
+  const course: XZ[] = [], at = (i: number) => points[Math.min(points.length - 1, Math.max(0, i))];
+  for (let i = 0; i < points.length - 1; i++) for (let k = 0; k < 6; k++) {
+    const t = k / 6, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    const bend = (n: 0 | 1) => b[n] + 0.5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n] + t * (3 * (b[n] - c[n]) + d[n] - a[n])));
+    course.push([bend(0), bend(1)]);
+  }
+  course.push(at(points.length));
+  const xs = course.map((p) => p[0]), zs = course.map((p) => p[1]), [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const away = (x: number, z: number) => {
+    // Far off, the distance to the box around it will do.
+    const box = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+    if (box > 24) return box;
+    let best = Infinity;
+    for (let i = 1; i < course.length; i++) {
+      const [ax, az] = course[i - 1], dx = course[i][0] - ax, dz = course[i][1] - az, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+      best = Math.min(best, (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2);
+    }
+    return Math.sqrt(best);
+  };
+  return { kind: 'stream', runs: true, fish, bed, land: (x, z) => smooth(half - 3, half + 3, away(x, z) + wobble(x * 2, z * 2, 1.6)), near: (x, z) => away(x, z) - half };
+}
+/** Still water with a ragged shore: a lake, a tarn or a garden pond. */
+function pool(cx: number, cz: number, rx: number, rz: number, fish: string[], bed = -1.8): WaterBody {
+  const r = Math.min(rx, rz), far = (x: number, z: number) => (Math.hypot((x - cx) / rx, (z - cz) / rz) - 1) * r;
+  return { kind: 'pond', fish, bed, land: (x, z) => smooth(-3.5, 3.5, far(x, z) + wobble(x, z, 4)), near: far };
+}
+
 export const PLACES: Place[] = [
   {
-    id: 'home', name: 'Home Valley', country: 'Where it starts', blurb: 'Golden evenings, a pond and a stream.',
+    id: 'home', name: 'Home Valley', country: 'Where it starts', blurb: 'Golden evenings, a long lake, and streams to row along.',
     waters: [
       {
         kind: 'pond', bed: -1.8,
@@ -90,11 +125,15 @@ export const PLACES: Place[] = [
         near: (x, z) => Math.hypot(x - pond.x, z - pond.z) - pond.r,
       },
       {
-        kind: 'stream', bed: -1.3,
+        kind: 'stream', runs: true, bed: -1.3,
         land: (x, z) => smooth(1.5, 7.5, Math.abs(x - streamX(z))),
         near: (x, z) => Math.abs(x - streamX(z)) - 3,
       },
+      // A creek from the pond to the long lake, which also takes in the stream: one way round by boat.
+      river([[-31, 14], [-34, 26], [-26, 37], [-19, 50]], 4, ['trout', 'fern', 'char']),
+      pool(-1, 59, 27, 15, ['perch', 'carp', 'reed', 'mist', 'drizzle'], -2.2),
     ],
+    flow: [0, 1], boat: [-21, 11.5],
     size: 82, rim: 1, hill: { x: 60, z: -36, h: 10 },
     bridge: { x: streamX(-8), z: -8, half: 8, arch: 0.55, locked: true, wood: '#a87b52', post: '#7a5639' },
     paths: [[[0, 0], [-8, 1], [-14, 4]], [[0, 0], [6, -5], [12, -8], [28, -8], [42, -20], [60, -36]]],
@@ -111,6 +150,7 @@ export const PLACES: Place[] = [
         lines: [
           'Oh, a visitor! I come for the pond. The fish pretend not to know me.',
           'Hold the line gently. When it goes red, breathe out and let go.',
+          'The boat by the pond is for anyone. Follow the creek and you come out on the long lake.',
           'My van is by the fire. Take it anywhere you like, I have my knitting.',
           'There is a ring of mushrooms in the far north-west woods. I never step inside.',
         ],
@@ -127,7 +167,7 @@ export const PLACES: Place[] = [
     ],
     wild: [{ model: 'Deer', tall: 1.5, x: -14, z: -26 }, { model: 'Deer', tall: 1.25, x: -17, z: -23 }, { model: 'Fox', tall: 0.7, x: 6, z: 28 }],
     birds: { kind: 'duck', at: [[-28, 2], [-25.5, 9], [-31, 10]] },
-    fishHint: 'The pond is just west of camp. Try a cast from the shore.',
+    fishHint: 'The pond is just west of camp. Cast from the shore, or from the little boat.',
     trees: [{ kind: 'pine', count: 170, size: [0.9, 1.7] }, { kind: 'amber', count: 65, size: [0.8, 1.35] }, { kind: 'olive', count: 60, size: [0.8, 1.3] }, { kind: 'birch', count: 40, size: [0.85, 1.25] }, { kind: 'willow', count: 14, size: [1, 1.4] }],
     flowers: ['#f6e7c8', '#e59a7a', '#b7a0cf'],
     drift: { color: '#ffe2a6', size: 0.07, count: 160, fall: 0, sway: 0.25 },
@@ -147,7 +187,12 @@ export const PLACES: Place[] = [
         1 - smooth(5, 9, Math.hypot(x + 37, z + 6)),
       ),
       near: (x, z) => Math.hypot(x + 38, z + 6) - 24,
-    }],
+    },
+    river([[-14, -125], [-24, -80], [-34, -58], [-25, -42], [-32, -26]], 4.5, ['paper', 'kimono', 'dace', 'char', 'rainbell']),
+    river([[-33, 14], [-27, 32], [-37, 50], [-28, 78], [-36, 125]], 4.5, ['paper', 'kimono', 'dace', 'char', 'rainbell']),
+    // The village koi pond
+    pool(30, 25, 11, 9, ['koi', 'carp', 'mirror'])],
+    flow: [0, 1], boat: [-19.5, 3.5],
     size: 64, rim: 0.55, hill: { x: 38, z: -34, h: 9 },
     bridge: { x: -21.5, z: -6, half: 10, arch: 1.5, locked: false, wood: '#c4482f', post: '#a83522' },
     paths: [[[0, 0], [-6, -4], [-12, -6]], [[0, 0], [10, -6], [22, -18], [38, -34]], [[-31, -6], [-37, -8]]],
@@ -164,7 +209,7 @@ export const PLACES: Place[] = [
           'You made it for the blossoms! They only stay about a week.',
           'I brought too much tea. That is the correct amount of tea.',
           'Cross the red bridge and say hello to the fox. It is very old and very polite.',
-          'The Kimono Carp likes quiet people. You are doing well.',
+          'Take the boat, if you like. You can row right under the red bridge, and up the river too.',
         ],
       },
       {
@@ -197,7 +242,11 @@ export const PLACES: Place[] = [
       // The far bank climbs slowly, to leave room for the sky.
       land: (x, z) => smooth(-4, x > -50 ? 4 : 48, Math.abs(x + 50) - 32 + wobble(x, z, 6)),
       near: (x) => Math.abs(x + 50) - 32,
-    }],
+    },
+    // A mountain tarn, and the river that carries it down to the fjord
+    pool(35, 25, 12, 10, ['snowlight', 'trout', 'grayling'], -2),
+    river([[30, 27], [16, 32], [4, 27], [-10, 31], [-24, 30]], 4, ['salmon', 'trout', 'grayling', 'snowlight'])],
+    flow: [-1, 0], boat: [-20.5, 8],
     size: 62, rim: 0.85, hill: { x: 32, z: -38, h: 9 },
     paths: [[[0, 0], [-8, 2], [-15, 3]], [[0, 0], [8, -8], [20, -24], [32, -38]], [[0, 0], [8, 8], [13, 12]]],
     sticks: [[11, 2], [-8, -9], [12, -12], [-7, 16]],
@@ -221,7 +270,8 @@ export const PLACES: Place[] = [
         look: { model: 'Casual2', paint: { White: '#3d6f8e', LightBlue: '#39445c', Red_Dark: '#6b4a34', Hair: '#c98b4b' }, hat: 'beanie', hatColor: '#d6dfe8', tall: 1.82, neck: 'blueScarf', beard: '#c98b4b', right: 'rod', doing: 'fish' },
         lines: [
           'Shh. Sometimes a whale comes up, just there, to look at us.',
-          'I have been ice-cold since October. I love it.',
+          'I have been ice-cold since October. I love it. The water is fine, if you swim quickly.',
+          'Borrow my boat. The river goes up to a tarn, and nobody is ever there.',
           'Someone built a snowman far down the shore. He is better dressed than I am.',
         ],
       },
@@ -245,7 +295,11 @@ export const PLACES: Place[] = [
       kind: 'lagoon', bed: -2.2,
       land: (x, z) => smooth(-20, 13, x + 17 + wobble(x, z, 7)),
       near: (x) => x + 17,
-    }],
+    },
+    // A jungle spring, and the river to the sea. Snappers and trevallies really do swim up rivers.
+    pool(8, -37, 11, 9, ['carp', 'snapper']),
+    river([[4, -37], [-6, -42], [-15, -36], [-30, -39]], 4.5, ['snapper', 'carp', 'thunder'])],
+    flow: [-1, 0], boat: [-20, 15.5],
     size: 62, rim: 0.9, hill: { x: 34, z: -36, h: 9 },
     paths: [[[0, 0], [-7, 2], [-13, 4]], [[0, 0], [10, -8], [22, -22], [34, -36]]],
     sticks: [[10, 6], [-6, -11], [12, -12], [-5, 17]],
@@ -259,7 +313,8 @@ export const PLACES: Place[] = [
         look: { model: 'Beach', paint: { Red_Dark: '#2f8f96', Skin: '#b97d53', White: '#fff4df', Hair: '#241c1a' }, hat: 'cap', hatColor: '#e2603f', neck: 'shells', right: 'rod', doing: 'fish' },
         lines: [
           'Hello hello! You brought the good weather, thank you.',
-          'That is my boat out there. She is slow, so I see everything.',
+          'That is my boat out there. She is slow, so I see everything. Go on, take her out!',
+          'North along the beach there is a river. Follow it into the trees, to the spring.',
           'The Mango Snapper bites first. It is always hungry, like me.',
           'Walk the beach north to south and you may find a very tiny castle.',
         ],
@@ -294,7 +349,11 @@ export const PLACES: Place[] = [
       kind: 'loch', bed: -2.4,
       land: (x, z) => Math.max(smooth(0.86, 1.14, Math.hypot((x + 43) / 27, z / 50) + wobble(x, z, 0.16)), 1 - smooth(5, 10, Math.hypot(x + 40, z + 15))),
       near: (x, z) => (Math.hypot((x + 43) / 27, z / 50) - 1) * 27,
-    }],
+    },
+    // A lochan in the heather, and the burn that runs out of it
+    pool(4, -41, 12, 9, ['trout', 'perch', 'reed']),
+    river([[0, -41], [-9, -36], [-17, -40], [-30, -34]], 4, ['trout', 'fern', 'salmon', 'drizzle'])],
+    flow: [-1, 0], boat: [-19, 15.4],
     size: 62, rim: 1.05, hill: { x: 34, z: -35, h: 9 },
     paths: [[[0, 0], [-7, 2], [-13, 4]], [[0, 0], [9, -8], [21, -21], [34, -35]], [[0, 0], [8, 12], [16, 28], [20, 38]]],
     sticks: [[10, 5], [-7, -10], [12, -13], [-6, 18]],
@@ -321,7 +380,7 @@ export const PLACES: Place[] = [
           'Aye. Grand day. That is me talked out until noon.',
           'She comes up when it is quiet. Do not point. She finds it rude.',
           'Pan off the fire while it is golden, that is all my grandfather ever taught me.',
-          'The tower? Nobody has lived there since the bagpipes.',
+          'The tower? Nobody has lived there since the bagpipes. Take my boat and see for yourself.',
         ],
       },
     ],

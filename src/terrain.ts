@@ -33,8 +33,22 @@ export function groundAt(x: number, z: number, bridgeOpen: boolean) {
 export const walkable = (x: number, z: number, bridgeOpen: boolean) =>
   Math.hypot(x, z) < place.size && (heightAt(x, z) > 0.12 || (bridgeOpen && onBridge(x, z)));
 
+/** Swimmers and boats may go a little further out than walkers. */
+const afloat = (x: number, z: number, deep: number) => Math.hypot(x, z) < place.size + 18 && heightAt(x, z) < deep;
+export const wet = (x: number, z: number) => afloat(x, z, 0.12);
+/** Whether a boat fits here, pointing this way: enough water under the middle and under the bow. */
+export const sailable = (x: number, z: number, heading: number) => afloat(x, z, -0.4) && afloat(x + Math.sin(heading) * 1.5, z + Math.cos(heading) * 1.5, -0.3);
+/** The nearest dry spot a step away from a boat, if there is one. */
+export function landing(x: number, z: number, free: (x: number, z: number) => boolean) {
+  for (let d = 1; d <= 4.5; d += 0.5) for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+    const lx = x + Math.sin(a) * d, lz = z + Math.cos(a) * d;
+    if (walkable(lx, lz, false) && free(lx, lz)) return { x: lx, z: lz };
+  }
+  return null;
+}
+
 /** Finds water to cast into, trying straight ahead first and then turning either way. */
-export function findCast(x: number, z: number, heading: number): { x: number; z: number; water: Water } | null {
+export function findCast(x: number, z: number, heading: number): { x: number; z: number; water: Water | string[] } | null {
   for (let turn = 0; turn <= Math.PI; turn += 0.25) {
     for (const side of [1, -1]) {
       const a = heading + turn * side;
@@ -42,7 +56,7 @@ export function findCast(x: number, z: number, heading: number): { x: number; z:
         const tx = x + Math.sin(a) * d, tz = z + Math.cos(a) * d;
         if (heightAt(tx, tz) > -0.45) continue;
         const wettest = place.waters.reduce((a, b) => (b.land(tx, tz) < a.land(tx, tz) ? b : a));
-        return { x: tx, z: tz, water: wettest.kind };
+        return { x: tx, z: tz, water: wettest.fish ?? wettest.kind };
       }
     }
   }

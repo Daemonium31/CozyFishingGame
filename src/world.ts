@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { deckHeight, heightAt, walkable, WORLD_SIZE } from './terrain';
-import { halfView, mix, noise, smooth, streamX, VAN, type Place, type Spot, type TreeKind } from './places';
+import { halfView, mix, noise, smooth, VAN, type Place, type Spot, type TreeKind } from './places';
 import { air, box, build, contactShadows, cyl, dress, leaves, lit, refill, veils, type Field, lump, part, place, shade, soft, solid, waves, type Vec3 } from './art';
 import { packed } from './film';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -93,11 +93,12 @@ function ground(paint: ReturnType<typeof painter>, trunks: Trunk[]) {
 function water(p: Place) {
   // Lies in the XY plane and is laid flat by turning the mesh, because the mirror expects that.
   const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 180, 180);
-  const pos = geo.attributes.position, depth = new Float32Array(pos.count), flow = new Float32Array(pos.count);
+  const pos = geo.attributes.position, depth = new Float32Array(pos.count), flow = new Float32Array(pos.count), runs = p.waters.filter((w) => w.runs), still = p.waters.filter((w) => !w.runs);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = -pos.getY(i);
     depth[i] = -heightAt(x, z);
-    flow[i] = p.id === 'home' ? 1 - smooth(5, 9, Math.abs(x - streamX(z))) : 0;
+    // The current is strongest in a river, and dies away where it meets still water.
+    flow[i] = (1 - smooth(1.5, 5.5, Math.min(...runs.map((w) => w.near(x, z))))) * still.reduce((k, w) => k * smooth(-4, 1, w.near(x, z)), 1);
   }
   // Keep only the triangles near water; the rest of the sheet is buried in the hills.
   const all = geo.index!.array, wet: number[] = [];
@@ -122,7 +123,7 @@ function water(p: Place) {
       uMirror: glass.uniforms.tDiffuse, uMirrorAt: glass.uniforms.textureMatrix, uFine: air.uFine,
       uTime: time, uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uGlow: color(p.sky.light),
       uWavesMap: { value: waves }, uSurface: air.uSurface, uZenith: color(p.sky.zenith), uShallow: color(p.water.shallow), uDeep: color(p.water.deep), uSheen: color(p.water.sheen), uRain: air.uRain, uWind: air.uWind, uDull: { value: 0 },
-      uFog: { value: new THREE.Vector2(...p.sky.fog) }, uWaves: { value: p.sound.waves ? 1 : 0 }, uNight: { value: p.sky.night ? 1 : 0 },
+      uFlow: { value: new THREE.Vector2(...p.flow) }, uFog: { value: new THREE.Vector2(...p.sky.fog) }, uWaves: { value: p.sound.waves ? 1 : 0 }, uNight: { value: p.sky.night ? 1 : 0 },
     },
     vertexShader: `
       attribute float depth; attribute float flow;
@@ -135,7 +136,7 @@ function water(p: Place) {
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
       }`,
     fragmentShader: `
-      uniform float uTime, uWaves, uNight, uFine, uRain, uWind, uDull; uniform sampler2D uWavesMap, uSurface, uMirror; varying vec4 vMirror; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog;
+      uniform float uTime, uWaves, uNight, uFine, uRain, uWind, uDull; uniform sampler2D uWavesMap, uSurface, uMirror; varying vec4 vMirror; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog, uFlow;
       varying vec3 vWorld; varying float vDepth; varying float vFlow;
       vec2 wave(vec2 p, vec2 dir, float freq, float speed) { return dir * cos(dot(p, dir) * freq + uTime * speed); }
       /** Rings where drops land: each cell of a grid gets one, again and again, somewhere new. */
@@ -147,7 +148,8 @@ function water(p: Place) {
         return step(own, uRain) * normalize(d + 1e-4) * sin((r - k * .42) * 46.) * smoothstep(.1, .0, abs(r - k * .42)) * (1. - k);
       }
       void main() {
-        vec2 p = vWorld.xz - vec2(0., uTime * 1.3 * vFlow);
+        // Point q is carried along by the current. The two are mixed by strength, never stretched, so a river can meet a lake.
+        vec2 p = vWorld.xz, q = p - uFlow * uTime * 1.3;
         p += .5 * vec2(sin(p.y * .37), cos(p.x * .31));
         vec2 slope = wave(p, vec2(.8, .6), 1.1, .9) + wave(p, vec2(-.5, .86), 1.9, 1.2)
           + .7 * wave(p, vec2(.2, -.98), 3.7, 1.7) + .5 * wave(p, vec2(-.95, -.3), 6.1, 2.1);
@@ -156,6 +158,7 @@ function water(p: Place) {
         vec3 eye = toEye / dist;
         // Two sheets of small waves sliding over each other
         vec2 chop = texture2D(uWavesMap, p * .16 + uTime * vec2(.017, .011)).rg + texture2D(uWavesMap, p.yx * .071 - uTime * vec2(.009, .013)).rg - 1.;
+        chop = mix(chop, texture2D(uWavesMap, q * .19).rg + texture2D(uWavesMap, q.yx * .083 + .4).rg - 1., vFlow);
         vec2 fine = (slope * .035 + chop * (.16 + .08 * uWaves) * (.5 + uWind * 1.7)) / (1. + dist * .03);
         if (uRain > .02 && dist < 45.) fine += (rings(p * 1.7, uTime * 1.6) + rings(p * 2.9 + 7.3, uTime * 1.9)) * .34 * smoothstep(45., 12., dist);
         vec3 n = normalize(vec3(fine.x, 1., fine.y));
@@ -185,7 +188,8 @@ function water(p: Place) {
         float lap = vDepth + sin(uTime * .9 + p.x * 1.1 + p.y * .8) * .035 - uWaves * (.12 + .12 * sin(uTime * .7 + vWorld.z * .08));
         float foam = smoothstep(.16, .03, lap) * smoothstep(-.14, .0, lap);
         float roll = uWaves * smoothstep(.93, 1., sin(vDepth * 5. + uTime * .9 + sin(vWorld.z * .15) * 1.2)) * smoothstep(1.7, .3, vDepth);
-        float streak = vFlow * smoothstep(.965, 1., sin(p.x * 2.3 + sin(p.y * .5) * 1.4) * sin(p.y * .45 + p.x));
+        vec2 run = vec2(dot(q, uFlow.yx), dot(q, uFlow));
+        float streak = vFlow * smoothstep(.965, 1., sin(run.x * 2.3 + sin(run.y * .5) * 1.4) * sin(run.y * .45 + run.x));
         float lace = smoothstep(.42, .8, texture2D(uWavesMap, p * .23 + slope * .02).b);
         col = mix(col, mix(vec3(1.), uHaze, .25), foam * (.45 + .45 * lace) + streak * .3 + roll * (.2 + .5 * lace) + lace * .22 * smoothstep(.9, .15, vDepth));
         col = mix(col, uHaze, smoothstep(uFog.x, uFog.y, dist));
@@ -652,14 +656,31 @@ export function createWorld(scene: THREE.Scene, p: Place) {
 
   // ----- Landmarks -----
   const bobbing: THREE.Object3D[] = [];
-  const float = (o: THREE.Object3D, x: number, z: number, turn: number) => { at(o, x, z, turn, 0); bobbing.push(o); };
+  /** The boat of this place. `sit` and `dog` say how high you sit, and where Biscuit does. */
+  const boat = new THREE.Group(), oars: THREE.Object3D[] = [];
+  const float = (o: THREE.Object3D, turn: number, sit = 0.18, dog: [number, number] = [0.2, 0.95]) => {
+    at(boat, ...p.boat, turn, 0).add(o);
+    Object.assign(boat.userData, { sit, dog, oars });
+    boat.rotation.order = 'YXZ';
+    bobbing.push(boat);
+    for (const side of [-1, 1]) {
+      const lock = new THREE.Group(), oar = build([part(cyl(0.028, 0.034, 2.3, 6), '#c9a36b', [0.55, 0, 0], [0, 0, 1.57]), part(box(0.5, 0.03, 0.17), '#e6c88a', [1.8, 0, 0])]);
+      lock.position.set(side * (sit > 0.18 ? 0.5 : 0.72), sit + 0.62, 0.22);
+      lock.scale.x = side;
+      lock.add(oar);
+      boat.add(lock);
+      oars.push(oar);
+    }
+  };
+  /** The wooden rowing boat, with a dry floor and a thwart to sit on. */
+  const rowboat = (wood: string, dark: string) => build([shape('Boat', 0.75, { Wood: wood, DarkWood: dark }), part(cyl(0.62, 0.5, 0.05, 12), dark, [0, 0.2, 0], [0, 0, 0], [1, 1, 2.05]), part(box(1.35, 0.06, 0.3), wood, [0, 0.55, -0.2])]);
   const stoneLamp = (x: number, z: number) => {
     at(build([part(box(0.5, 0.18, 0.5), '#a7aaa4', [0, 0.09, 0]), part(cyl(0.11, 0.14, 0.7, 6), '#b7bab3', [0, 0.5, 0]), part(box(0.42, 0.1, 0.42), '#a7aaa4', [0, 0.88, 0]), part(new THREE.ConeGeometry(0.42, 0.28, 4), '#8f938c', [0, 1.32, 0], [0, 0.785, 0]), part(lump(0.07, 0, 0), '#8f938c', [0, 1.5, 0])]), x, z);
     const f = at(build([part(box(0.26, 0.24, 0.26), '#ffd79a', [0, 1.05, 0])], lit), x, z);
     return f;
   };
   if (p.id === 'home') {
-    float(build([shape('Boat', 0.75, { Wood: '#c98d5c', DarkWood: '#8a5a3a' })]), -20, 14, 0.9);
+    float(rowboat('#c98d5c', '#8a5a3a'), 0.9);
     at(build([shape('Cart', 1.9, { Wood: '#b98a5e', DarkWood: '#7a5639', Red: '#d9604a', Beige: '#fbf0dc', Stone_Dark: '#8f8577' })]), 14.8, 5.6, -2.3);
     trunks.push({ x: 14.8, z: 5.6, r: 1.2 });
   } else if (p.id === 'japan') {
@@ -680,6 +701,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       ...[-1.6, 1.6].flatMap((x) => [part(cyl(0.17, 0.21, 4.6, 9), red, [x, 1.6, 0], [0, 0, x * -0.025]), part(cyl(0.27, 0.27, 0.35, 9), '#3a3538', [x * 1.03, -0.3, 0])]),
       part(box(4.6, 0.24, 0.32), red, [0, 3.85, 0]), part(box(5.2, 0.2, 0.42), '#3a3538', [0, 4.12, 0]), part(box(3.7, 0.2, 0.22), red, [0, 3.05, 0]), part(box(0.34, 0.6, 0.16), '#f0bd52', [0, 3.45, 0]),
     ]), -25, 8, 0.9, 0);
+    for (const k of [-1.6, 1.6]) trunks.push({ x: -25 + Math.cos(0.9) * k, z: 8 - Math.sin(0.9) * k, r: 0.2 });
     // A small shrine on the island
     at(build([
       part(box(2.6, 0.3, 2.2), '#a7aaa4', [0, 0.15, 0]), part(box(1.8, 1.4, 1.4), '#f7ecdc', [0, 1, 0]), ...[-0.95, 0.95].flatMap((x) => [-0.75, 0.75].map((z) => part(cyl(0.08, 0.08, 1.5, 6), red, [x, 1.05, z]))),
@@ -687,7 +709,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     ]), -39.5, -4, 1.57);
     trunks.push({ x: -39.5, z: -4, r: 1.6 });
     for (const [x, z] of [[-9.6, -7.2], [-9.6, -3.4], [-33.2, -8], [8, -7], [19, -17]]) stoneLamp(x, z);
-    float(build([shape('Boat', 0.75, { Wood: '#c98d5c', DarkWood: '#8a5a3a' })]), -19.5, 3, 0.5);
+    float(rowboat('#c98d5c', '#8a5a3a'), 0.5);
     // Mei's easel
     at(build([...[-0.3, 0.3].map((x) => part(cyl(0.025, 0.025, 1.6, 4), '#a87b52', [x, 0.75, 0], [0.12, 0, 0])), part(cyl(0.025, 0.025, 1.5, 4), '#a87b52', [0, 0.7, -0.3], [-0.25, 0, 0]), part(box(1, 0.75, 0.04), '#fffaf0', [0, 1.15, 0.08], [0.12, 0, 0]), part(new THREE.ConeGeometry(0.3, 0.32, 3), '#9fb6d4', [0, 1.12, 0.1], [0, 0, 0], [1, 1, 0.05])]), 7.8, -1.7, 1.57);
   } else if (p.id === 'norway') {
@@ -710,7 +732,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     at(build([...[-1.55, 1.55].flatMap((x) => [-0.21, 0.21].flatMap((dx) => [-0.21, 0.21].map((dy) => part(box(0.36, 0.36, 0.05), '#ffcf7a', [x + dx, 1.65 + dy, 1.95])))), part(new THREE.IcosahedronGeometry(0.11, 1), '#ffe2a0', [0, 2.35, 2.05])], lit), cx, cz, -2.3);
     lamp(cx + Math.sin(-2.3) * 3.4, heightAt(cx, cz) + 2, cz + Math.cos(-2.3) * 3.4, '#ffb45e', 26, 15);
     trunks.push({ x: cx, z: cz, r: 3.3 });
-    float(build([shape('Boat', 0.75, { Wood: '#4f8a9a', DarkWood: '#fbf6ec' })]), -20.5, 8, 0.4);
+    float(rowboat('#4f8a9a', '#fbf6ec'), 0.4);
     lamp(1, heightAt(1, -6) + 2.6, -6, '#ffc070', 9, 11);
   } else if (p.id === 'scotland') {
     // The old tower on its island: a broken drum of stone, one good wall and no roof
@@ -722,6 +744,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     }
     at(build([...tower, ...Array.from({ length: 12 }, (_, i) => part(lump(0.3 + (i % 3) * 0.12, 0.5, 1), stone, [Math.cos(i * 2.4) * (3.3 + (i % 4) * 0.5), 0.1, Math.sin(i * 2.4) * (3.3 + (i % 4) * 0.5)]))]), -40, -15, 0.4);
     at(build([part(box(5.6, 1.5, 0.5), stone, [0, 0.6, 0]), part(box(1.2, 1.1, 0.5), stone, [-2.1, 1.7, 0]), part(box(1, 0.7, 0.5), '#8d8f86', [1.4, 1.5, 0])]), -36.6, -18, 0.9);
+    trunks.push({ x: -40, z: -15, r: 3 }, { x: -36.6, z: -18, r: 1.7 });
     // A dry stone wall with a gap for the path
     for (let i = 0; i < 26; i++) {
       const x = 11 + i * 0.85, z = 21 - i * 0.25;
@@ -731,12 +754,13 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     }
     // Fergus's jetty and boat
     at(build([...Array.from({ length: 11 }, (_, i) => part(box(0.44, 0.07, 1.5), i % 2 ? '#8a7462' : '#978170', [-i * 0.5, 0.6, 0])), ...[0, 2.4, 4.9].flatMap((x) => [-0.7, 0.7].map((z) => part(cyl(0.08, 0.1, 2.4, 6), '#6b5648', [-x, -0.2, z])))]), -16.2, 13, 0.15, 0);
-    float(build([shape('Boat', 0.75, { Wood: '#4f6f8a', DarkWood: '#e9e2d4' })]), -20, 15.4, 0.3);
+    float(rowboat('#4f6f8a', '#e9e2d4'), 0.3);
     lamp(1, heightAt(1, -6) + 2.6, -6, '#ffc070', 0, 1);
   } else {
     // Limestone islands with green caps
     const rock: THREE.BufferGeometry[] = [], green: THREE.BufferGeometry[] = [];
     for (const [x, z, r, h] of [[-62, -34, 9, 24], [-78, -8, 7, 17], [-50, -58, 6, 15], [-70, 30, 10, 27], [-98, -38, 13, 34], [-52, 52, 7, 16], [-105, 18, 11, 24], [-88, 62, 12, 30], [-46, -20, 3, 7]]) {
+      trunks.push({ x, z, r: r * 1.05 });
       rock.push(place(shade(part(lump(1, 0.75), '#b9b8a8'), 0.72, 1.1), [x, h * 0.12, z], [0, x, 0], [r * 1.1, h * 0.88, r * 1.1]));
       const surf = new THREE.Mesh(new THREE.RingGeometry(r * 0.7, r * 1.32, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#e9fffa', transparent: true, opacity: 0.55, depthWrite: false }));
       surf.position.set(x, 0.06, z);
@@ -748,8 +772,8 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     // Kiko's outrigger
     float(build([
       part(lump(1, 0.05), '#fbf6ec', [0, 0.25, 0], [0, 0, 0], [0.5, 0.42, 3.1]), part(box(0.72, 0.08, 4.4), '#2f9aa3', [0, 0.55, 0]), ...[-1.1, 1.1].map((z) => part(cyl(0.04, 0.04, 4.6, 5), '#c9a36b', [0, 0.75, z], [0, 0, 1.57])),
-      ...[-2.2, 2.2].map((x) => part(cyl(0.06, 0.06, 4.6, 6), '#e6c88a', [x, 0.25, 0], [1.57, 0, 0])), ...[-0.35, 0.35].flatMap((x) => [-0.9, 0.9].map((z) => part(cyl(0.03, 0.03, 1.2, 4), '#c9a36b', [x, 1.1, z]))), part(box(1.1, 0.06, 2.3), '#f2784b', [0, 1.72, 0]), part(box(1.12, 0.065, 0.5), '#fbf6ec', [0, 1.72, 0]),
-    ]), -23.5, 12, 0.35);
+      ...[-2.2, 2.2].map((x) => part(cyl(0.06, 0.06, 4.6, 6), '#e6c88a', [x, 0.25, 0], [1.57, 0, 0])), ...[-0.35, 0.35].flatMap((x) => [-0.9, 0.9].map((z) => part(cyl(0.03, 0.03, 1.75, 4), '#c9a36b', [x, 1.4, z]))), part(box(1.1, 0.06, 2.3), '#f2784b', [0, 2.28, 0]), part(box(1.12, 0.065, 0.5), '#fbf6ec', [0, 2.28, 0]),
+    ]), 0.35, 0.3, [0.6, 1.55]);
     // Beach umbrella and mat
     at(build([part(cyl(0.035, 0.035, 2.4, 5), '#fbf6ec', [0, 1.2, 0], [0.12, 0, 0]), ...Array.from({ length: 8 }, (_, i) => part(new THREE.ConeGeometry(1.35, 0.55, 2, 1, true, i * 0.7854, 0.7854), i % 2 ? '#fbf6ec' : '#f2784b', [0, 2.35, 0.14], [0.12, 0, 0])), part(box(0.9, 0.04, 1.9), '#ffd75e', [0.9, 0.04, 0.3]), part(lump(0.16, 0.05, 1), '#7a5136', [0.1, 0.12, 0.7])]), -10, -4, 0.6);
     lamp(1, heightAt(1, -6) + 2.6, -6, '#ffc070', 0, 1);
@@ -802,8 +826,8 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   // Dark shapes circling under the surface, showing where to cast
   const shoal: { x: number; z: number; m: THREE.Mesh }[] = [];
   const shadow = new THREE.CircleGeometry(0.3, 10).rotateX(-Math.PI / 2).scale(0.42, 1, 1.4), dark = new THREE.MeshBasicMaterial({ color: '#0d2a33', transparent: true, opacity: 0.34, depthWrite: false });
-  for (let i = 0; i < 3000 && shoal.length < 14; i++) {
-    const x = (rand() - 0.5) * 90, z = (rand() - 0.5) * 70, h = heightAt(x, z);
+  for (let i = 0; i < 5000 && shoal.length < 24; i++) {
+    const x = (rand() - 0.5) * 100, z = (rand() - 0.5) * 130, h = heightAt(x, z);
     if (h > -0.7 || !p.waters.some((w) => w.near(x, z) > -7 && w.near(x, z) < 0) || shoal.some((s) => Math.hypot(s.x - x, s.z - z) < 5)) continue;
     const m = new THREE.Mesh(shadow, dark);
     m.renderOrder = 2;
@@ -910,6 +934,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     feed(k: number) { fuel = k; },
     stage: { p, fog: scene.fog as THREE.Fog, sun, hemi, dome: dome.material, lake: lake.mirror.material, puffs: clouds, cover: 0 } as unknown as Stage,
     radio: radioSet,
+    boat,
     chat(name: string) { const w = people.find((q) => q.name === name); if (w) w.chat = 5; },
     dispose() {
       scene.remove(root);
@@ -983,7 +1008,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
         else if (p.birds!.kind === 'turtle') { const a = t * 0.05 + i * 3; m.position.set(x + Math.cos(a) * 1.6, 0, z + Math.sin(a) * 1.6); m.position.y = Math.max(0, heightAt(m.position.x, m.position.z)); m.rotation.set(0, -a, Math.sin(t * 2.4) * 0.05); }
         else m.rotation.set(Math.max(0, Math.sin(t * 0.4 + i * 2) - 0.7) * 1.6, i * 2 + Math.sin(t * 0.2 + i) * 0.5, 0);
       });
-      bobbing.forEach((o, i) => { o.position.y = Math.sin(t * 1.1 + i) * 0.05 - 0.05; o.rotation.z = Math.sin(t * 0.9 + i) * 0.035; });
+      bobbing.forEach((o, i) => { o.position.y = Math.sin(t * 1.1 + i) * 0.04 - 0.04; o.rotation.z = Math.sin(t * 0.9 + i) * 0.035; });
       gulls?.update(t);
       flutter?.update(t);
       for (const c of clouds) { c.position.x += dt * 0.5; if (c.position.x > 220) c.position.x = -220; }

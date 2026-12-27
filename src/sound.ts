@@ -104,6 +104,8 @@ export function createSound() {
       if (fire > 0.05 && Math.random() < dt * 9) burst(1200 + Math.random() * 2600, 0.02 + Math.random() * 0.04, fire * (0.08 + Math.random() * 0.22));
     },
     cast: () => burst(1500, 0.3, 0.09),
+    /** An oar or an arm through the water. */
+    paddle: () => burst(520, 0.38, 0.07),
     splash: () => { burst(700, 0.25, 0.22); note(420, 0, 0.16, 0.14, 160); },
     bite: () => { note(300, 0, 0.14, 0.3, 620); note(300, 0.17, 0.16, 0.3, 700); burst(800, 0.2, 0.2); },
     slip: () => note(330, 0, 0.45, 0.12, 200),
