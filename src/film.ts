@@ -19,13 +19,14 @@ export function createFilm(renderer: THREE.WebGLRenderer) {
   bright.uniforms.tShot = { value: shot.texture };
   const last = new FullScreenQuad(new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false,
-    uniforms: { tShot: { value: shot.texture }, tGlow: { value: bloom.renderTargetsHorizontal[0].texture } },
+    uniforms: { tShot: { value: shot.texture }, tGlow: { value: bloom.renderTargetsHorizontal[0].texture }, uFull: { value: 1 } },
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: `uniform sampler2D tShot, tGlow; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D tShot, tGlow; uniform float uFull; varying vec2 vUv;
       void main() {
-        gl_FragColor = vec4(texture2D(tShot, vUv).rgb + texture2D(tGlow, vUv).rgb, 1.);
+        gl_FragColor = vec4(texture2D(tShot, vUv).rgb + texture2D(tGlow, vUv).rgb * uFull, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        if (uFull < .5) return;
         // Deeper shadows, warmer lights, quiet corners
         vec3 c = gl_FragColor.rgb;
         float l = dot(c, vec3(.3, .59, .11));
@@ -38,10 +39,12 @@ export function createFilm(renderer: THREE.WebGLRenderer) {
   }));
   return {
     setSize(width: number, height: number) { shot.setSize(width, height); bloom.setSize(width, height); },
-    render(scene: THREE.Scene, camera: THREE.Camera) {
+    /** `plain`: only the smooth edges, for light graphics. */
+    render(scene: THREE.Scene, camera: THREE.Camera, plain = false) {
       renderer.setRenderTarget(shot);
       renderer.render(scene, camera);
-      bloom.render(renderer, spare, spare, 0, false);
+      if (!plain) bloom.render(renderer, spare, spare, 0, false);
+      (last.material as THREE.ShaderMaterial).uniforms.uFull.value = plain ? 0 : 1;
       renderer.setRenderTarget(null);
       last.render(renderer);
     },

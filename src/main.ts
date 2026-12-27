@@ -20,7 +20,10 @@ await new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)))
 await loadModels();
 const touch = matchMedia('(pointer: coarse)').matches;
 const canvas = $<HTMLCanvasElement>('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const saved = load();
+/** Whether the canvas smooths edges itself, which can only be chosen now. Light graphics needs it. Full smooths its own picture, so there it would be wasted work. */
+const canvasSmooths = saved.light ?? touch;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: canvasSmooths, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NeutralToneMapping;
@@ -29,7 +32,6 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
 const film = createFilm(renderer);
 
-const saved = load();
 setPlace(placeById(saved.at)!);
 let world = createWorld(scene, place);
 /** While you drive, there is a road instead of a campsite. */
@@ -123,7 +125,7 @@ let seat: Seat | null = null;
 /** The storm has put out the fire at this campsite. */
 let doused = false, nextSky = 60;
 /** Light graphics, for phones and older laptops. */
-let chosen = saved.light, light = chosen ?? touch;
+let chosen = saved.light, light = canvasSmooths;
 let glow = !light, ratio = 1;
 /** Seeing through your own eyes. Photo mode always steps outside. */
 let inside = saved.inside;
@@ -408,17 +410,17 @@ function takePhoto() {
   g.textBaseline = 'middle';
   g.fillText(place.id === 'home' ? place.name : `${place.name}, ${place.country}`, edge * 1.4, h + edge * 3);
   sound?.shutter();
-  out.toBlob((blob) => {
-    if (!blob) return say('The camera jammed. Try once more.');
-    const old = $<HTMLImageElement>('shot-img').src;
-    if (old.startsWith('blob:')) URL.revokeObjectURL(old);
-    shot = new File([blob], `${place.id}-${Date.now()}.png`, { type: 'image/png' });
-    const url = URL.createObjectURL(blob), link = $<HTMLAnchorElement>('shot-save');
-    $<HTMLImageElement>('shot-img').src = link.href = url;
-    link.download = shot.name;
-    $('shot-share').hidden = !!host || !navigator.canShare?.({ files: [shot] });
-    $<HTMLDialogElement>('shot').showModal();
-  }, 'image/png');
+  // Not `toBlob`: that waits until the browser is idle, which took up to 7 seconds with the game running.
+  const blob = new Blob([Uint8Array.from(atob(out.toDataURL('image/png').split(',')[1] ?? ''), (c) => c.charCodeAt(0))], { type: 'image/png' });
+  if (!blob.size) return say('The camera jammed. Try once more.');
+  const old = $<HTMLImageElement>('shot-img').src;
+  if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+  shot = new File([blob], `${place.id}-${Date.now()}.png`, { type: 'image/png' });
+  const url = URL.createObjectURL(blob), link = $<HTMLAnchorElement>('shot-save');
+  $<HTMLImageElement>('shot-img').src = link.href = url;
+  link.download = shot.name;
+  $('shot-share').hidden = !!host || !navigator.canShare?.({ files: [shot] });
+  $<HTMLDialogElement>('shot').showModal();
 }
 
 // ---------- Logbook ----------
@@ -1137,7 +1139,7 @@ function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   film.setSize(canvas.width, canvas.height);
 }
-function draw() { if (!road) world.prepare(renderer, camera); if (glow) film.render(scene, camera); else renderer.render(scene, camera); }
+function draw() { if (!road) world.prepare(renderer, camera); if (glow || !canvasSmooths) film.render(scene, camera, !glow); else renderer.render(scene, camera); }
 addEventListener('resize', resize);
 /** Full: glow, sharp picture, long grass. Light: none of the glow, fewer pixels, short grass range. */
 function setDetail(on: boolean) {

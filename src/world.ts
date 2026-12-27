@@ -114,7 +114,7 @@ function water(p: Place) {
   geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
   geo.setAttribute('flow', new THREE.BufferAttribute(flow, 1));
   const color = (v: string) => ({ value: new THREE.Color(v) });
-  const mirror = new Reflector(geo, { textureWidth: 1024, textureHeight: 1024, clipBias: 0.02, multisample: 2 }), glass = mirror.material as THREE.ShaderMaterial;
+  const mirror = new Reflector(geo, { textureWidth: 1024, textureHeight: 1024, clipBias: 0.02, multisample: 0 }), glass = mirror.material as THREE.ShaderMaterial;
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     uniforms: {

@@ -34,18 +34,19 @@ A frame is one picture. At 60 pictures a second you have 16.7 ms to draw each on
 
 - This time there was a target first: 1.2 million. The first version drew 2.2 million. Counting per object showed why: tiny pebbles with 400 triangles a clump, and grass behind your back. Fixing those two got most of it back, but three places still go over 1.2 million. Light graphics came out lighter than before.
 - **The same game can be ten times slower on the same laptop.** Your laptop has two graphics chips. Last round was measured on the strong one (RTX 4060): 5.5 ms a frame. This round the browser used the small Intel one, and full graphics took 55 to 80 ms, about 12 to 18 pictures a second. Last round's version was just as slow there, so the new features were not the cause. Light graphics took 6 to 11 ms, which is smooth. When it is slow, the game adjusts by itself.
-- **Then we measured which step was slow, twice.** On the same Intel chip, in full graphics at 1920 x 1080, milliseconds a frame:
+- **Then we measured which step was slow, three times.** On the same Intel chip, in full graphics at 1920 x 1080, milliseconds a frame:
 
-| Campsite | Before | First pass | Second pass |
-|---|---|---|---|
-| Home Valley | 65.9 | 31.6 | 20.4 |
-| Japan | 64.4 | 29.5 | 19.5 |
-| Norway | 59.8 | 25.0 | 18.7 |
-| Philippines | 61.0 | 26.1 | 19.8 |
-| Scotland | 64.7 | 29.0 | 19.9 |
+| Campsite | Before | First pass | Second pass | Third pass |
+|---|---|---|---|---|
+| Home Valley | 65.9 | 31.6 | 20.4 | 20.1 |
+| Japan | 64.4 | 29.5 | 19.5 | 19.1 |
+| Norway | 59.8 | 25.0 | 18.7 | 16.3 |
+| Philippines | 61.0 | 26.1 | 19.8 | 16.1 |
+| Scotland | 64.7 | 29.0 | 19.9 | 18.1 |
 
 - The world was not the slow part. The glow and colour steps were: each one worked on four samples for every pixel, when only the scene itself needs that. Guessing would have sent us off to cut trees. Comparing the old and new pictures pixel by pixel also caught a mistake, a glow that came out too weak, that was easy to miss by eye.
 - The second pass stored colours in half the memory, and let shadows and the water mirror take turns while you stand still. One idea, smaller groups of trees, sounded sensible and saved nothing, so it was thrown out. The compact colours also switched off the pink lanterns in Japan, which only the picture comparison showed.
+- **Know when to stop.** The first pass saved over 30 ms, the second about 9, the third about 2. Of the five ideas in the third pass, two were kept. What is left is the scene itself, so going faster now means showing less.
 - **Try an outside service before you count on it.** Of 39 live radio streams tried, 33 played in the browser. Some were gone, and some use a format browsers cannot play. So each live station has a backup address, and the game always has its own music ready.
 - **Fewer things that all work beat many that half work.** The radio went from seven cities to four, and the time went into making every live station play.
 - **Drawing fish from numbers made the file smaller.** Thirty species built by code replaced the downloaded fish models, and the file went from 3.3 to 2.9 MB.
