@@ -5,7 +5,7 @@ import { parseSave } from './save';
 import { addresses, safeStream } from './live';
 import { band, REGIONS, seek, STATIONS, tuned } from './stations';
 import { Drive, TRIP } from './drive';
-import { PLACES, VAN } from './places';
+import { halfView, PLACES, VAN } from './places';
 import { findCast, setPlace, walkable } from './terrain';
 
 const none = new Set<string>();
@@ -240,4 +240,12 @@ test('only secure addresses from the radio directory are played', () => {
   assert.deepEqual(addresses('https://a/', 'https://b/').map((q) => q.url + q.mixed), ['https://a/true', 'https://a/false', 'https://b/true', 'https://b/false']);
   assert.equal(addresses('https://a/', 'https://a/').length, 2);
   assert.equal(addresses(null, undefined).length, 0);
+});
+
+test('plants are kept as far to the side as the camera can see', () => {
+  const level = halfView(90, 1, 0);
+  assert.ok(Math.abs(level - Math.PI / 4) < 1e-9);
+  assert.ok(halfView(90, 2, 0) > level, 'a wider window sees more');
+  assert.ok(halfView(90, 1, 0.5) > level && halfView(90, 1, 0.5) === halfView(90, 1, -0.5), 'looking up or down sees more');
+  assert.equal(halfView(90, 1, 1.5), Math.PI, 'straight down sees every way');
 });

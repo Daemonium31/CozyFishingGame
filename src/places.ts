@@ -342,3 +342,9 @@ export const PLACES: Place[] = [
 ];
 export const placeById = (id: unknown) => PLACES.find((p) => p.id === id);
 export const VAN = { x: 1, z: 10.5 };
+
+/** Half the angle a camera sees across the ground. Looking up or down makes it wider, because the corners of the picture swing out. */
+export function halfView(fov: number, aspect: number, tilt: number) {
+  const up = Math.tan((fov * Math.PI) / 360), ahead = Math.cos(tilt) - up * Math.abs(Math.sin(tilt));
+  return ahead > 0.1 ? Math.atan((up * aspect) / ahead) : Math.PI;
+}

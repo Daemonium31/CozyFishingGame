@@ -13,6 +13,7 @@ export function createFilm(renderer: THREE.WebGLRenderer) {
   const shot = new THREE.WebGLRenderTarget(1, 1, { ...packed, samples: 4, resolveDepthBuffer: false, resolveStencilBuffer: false });
   // Whatever is brighter than white glows. `packed` rounds down by up to 1.5%, and lanterns that only just pass must still pass.
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.6, 0.985);
+  for (const t of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) Object.assign(t.texture, packed);
   // The pass reads the picture and adds the glow back onto it, 4 samples and all. Here it reads the shot but adds to a spare pixel; the last step puts them together.
   const spare = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), bright = bloom.materialHighPassFilter;
   bright.fragmentShader = bright.fragmentShader.replaceAll('tDiffuse', 'tShot');

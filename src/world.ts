@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { deckHeight, heightAt, walkable, WORLD_SIZE } from './terrain';
-import { mix, noise, smooth, streamX, VAN, type Place, type Spot, type TreeKind } from './places';
+import { halfView, mix, noise, smooth, streamX, VAN, type Place, type Spot, type TreeKind } from './places';
 import { air, box, build, contactShadows, cyl, dress, leaves, lit, refill, veils, type Field, lump, part, place, shade, soft, solid, waves, type Vec3 } from './art';
 import { packed } from './film';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFire } from './flame';
 import type { Stage } from './weather';
 import { Animal, Person } from './characters';
@@ -305,13 +306,15 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
       opt.placed?.(x, z, s);
     }
     if (opt.coat) {
-      const mesh = new THREE.InstancedMesh(opt.coat, crown, spots.length), field = { mesh, spots, reach: CROWN, rich: true };
+      const mesh = new THREE.InstancedMesh(mergeVertices(opt.coat), crown, spots.length), field = { mesh, spots, reach: CROWN, rich: true };
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       scene.add(mesh);
       refill(field, 0, 0, 1);
       fields.push(field);
     }
+    // Blades and petals share many corners, and each only has to be worked out once.
+    if (opt.near) geo = mergeVertices(geo);
     // Things that are always drawn are split into quarters, so whatever lies behind you is skipped.
     for (const part of opt.near ? [spots] : [0, 1, 2, 3].map((q) => spots.filter((s) => (s.x > 0 ? 1 : 0) + (s.z > 0 ? 2 : 0) === q))) {
       if (!part.length) continue;
@@ -561,8 +564,8 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 130 });
   root.add(sun, sun.target);
 
-  let light = false, lastX = Infinity, lastZ = Infinity, beat = false, mirrored = false;
-  const mirrorEye = new THREE.Quaternion(), stood = new THREE.Vector3();
+  let light = false, lastX = Infinity, lastZ = Infinity, beat = false, mirrored = false, wedge = 0;
+  const mirrorEye = new THREE.Quaternion(), stood = new THREE.Vector3(), planted = new THREE.Vector3();
   const facing = new THREE.Vector3(), faced = new THREE.Vector3(), seen = new THREE.Frustum(), lens = new THREE.Matrix4();
   const shadows = contactShadows(24);
   root.add(shadows.mesh);
@@ -868,14 +871,21 @@ export function createWorld(scene: THREE.Scene, p: Place) {
     },
     place: p, trunks, sticks, people, ripple,
     /** Before each frame: plants what the camera can see, then draws what the water mirrors. Grass, mist and specks are left out: nobody misses them in a rippled picture. */
-    prepare(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+    prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const { x, z } = air.uFoot.value;
-      camera.getWorldDirection(facing).setY(0).normalize();
-      if (Math.hypot(x - lastX, z - lastZ) > 3 || facing.dot(faced) < 0.96) {
+      camera.getWorldDirection(facing);
+      // 0.08 more than you see, for the width of a plant
+      const half = halfView(camera.fov, camera.aspect, Math.asin(facing.y)) + 0.08;
+      facing.setY(0).normalize();
+      if (Math.hypot(x - lastX, z - lastZ) > 3 || camera.position.distanceTo(planted) > 3 || half + facing.angleTo(faced) > wedge) {
         lastX = x;
         lastZ = z;
         faced.copy(facing);
-        for (const f of fields) refill(f, x, z, air.uReach.value + 3, { x: camera.position.x, z: camera.position.z, dx: facing.x, dz: facing.z });
+        planted.copy(camera.position);
+        // Some room to turn before the next time, and starting far enough behind you for 3 steps any way plus half a tree
+        wedge = Math.min(Math.PI, half + 0.28);
+        const back = wedge < 1.5 ? 6 / Math.sin(wedge) : 6, view = { x: planted.x - facing.x * back, z: planted.z - facing.z * back, dx: facing.x, dz: facing.z, edge: Math.cos(wedge) };
+        for (const f of fields) refill(f, x, z, air.uReach.value + 3, view);
       }
       if (light) return;
       // Shadows and mirror take turns, one per frame. Walking or turning would show it, so then they keep up.

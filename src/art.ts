@@ -314,24 +314,25 @@ export function leaves(tree: THREE.BufferGeometry, count: number, size: number) 
 
 /** Many copies of one shape, of which only those near the player, and not behind the camera, are drawn. */
 export interface Field { mesh: THREE.InstancedMesh; spots: { x: number; z: number; matrix: THREE.Matrix4; color: THREE.Color }[]; reach: number; /** Left out of light graphics. */ rich?: boolean }
-/** `view`: where the camera stands and which way it faces across the ground. Things that cast shadows ignore it, since a shadow can fall into the picture from behind. */
-export function refill({ mesh, spots, reach }: Field, x: number, z: number, far: number, view?: { x: number; z: number; dx: number; dz: number }) {
+/** What the camera can see, laid flat on the ground: a wedge from `x`, `z` towards `dx`, `dz`. `edge` is the cosine of half its angle. */
+export interface Wedge { x: number; z: number; dx: number; dz: number; edge: number }
+/** `view`: only what stands in it is planted. Things that cast shadows ignore it, since a shadow can fall into the picture from behind. */
+export function refill({ mesh, spots, reach }: Field, x: number, z: number, far: number, view?: Wedge) {
   let n = 0;
   const r = (reach * far + 3) ** 2;
   const v = mesh.castShadow ? undefined : view;
   for (const s of spots) {
     if ((s.x - x) ** 2 + (s.z - z) ** 2 >= r) continue;
     if (v) {
-      const a = s.x - v.x, b = s.z - v.z, away = Math.hypot(a, b);
-      // Wider than any screen, so there is slack left to turn before the next refill.
-      if (away > 7 && a * v.dx + b * v.dz < away * 0.17) continue;
+      const a = s.x - v.x, b = s.z - v.z;
+      if (a * v.dx + b * v.dz < Math.hypot(a, b) * v.edge) continue;
     }
     mesh.setMatrixAt(n, s.matrix);
     mesh.setColorAt(n++, s.color);
   }
   mesh.count = n;
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  // Send only the part that is in use to the graphics card
+  for (const a of [mesh.instanceMatrix, mesh.instanceColor]) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
 }
 
 export const soft = tile(SMALL, (out) => { for (let i = 0; i < SMALL * SMALL; i++) out.fill(Math.max(0, 1 - Math.hypot((i % SMALL) - 127.5, Math.floor(i / SMALL) - 127.5) / 127) ** 1.6 * 255, i * 4, i * 4 + 3); });
