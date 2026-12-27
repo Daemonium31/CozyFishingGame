@@ -7,7 +7,8 @@ import { createRoad, type Road } from './road';
 import { mix, placeById, PLACES, smooth, VAN, type Place, type PlaceId } from './places';
 import { findCast, groundAt, heightAt, landing, onBridge, place, sailable, setPlace, walkable, wet } from './terrain';
 import { air, build, cyl, dress, part, soft } from './art';
-import { Dog, makePlayer } from './characters';
+import { Dog, FOLD, makePlayer } from './characters';
+import { seatOn, type Perch } from './seats';
 import { Swimmer } from './fish';
 import { loadModels, shape } from './models';
 import { castsShadow, createWorld } from './world';
@@ -107,7 +108,8 @@ scene.add(pan);
 const browning = dress(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), {}), RAW = new THREE.Color('#ffffff'), DONE = new THREE.Color('#c07a3c');
 
 // ---------- State ----------
-interface Seat { x: number; z: number; heading: number; yaw: number; pitch: number; dist: number; lift: number; text: string }
+/** `y` is where your feet would be if you sat there with them on the ground. Without a `yaw` the camera stays where it is. */
+interface Seat { x: number; y: number; z: number; heading: number; yaw?: number; pitch: number; dist: number; text: string }
 const fishing = new Fishing(), cooking = new Cooking();
 fishing.weather = forecast;
 const basket = new Map(Object.entries(saved.basket)), cooked = new Set(saved.cooked);
@@ -122,6 +124,9 @@ const save = () => store({ at: place.id, found: [...found], places: [...places],
 const sticksHere = () => place.sticks.filter((_, i) => sticks.has(stickId(place.id, i))).length;
 const fishOf = (p: Place) => FISH.filter((f) => p.waters.some((w) => !w.fish && w.kind === f.water));
 let seat: Seat | null = null;
+/** The seat you are walking to, sitting on or getting up from, with where your feet go and which way round to walk there. */
+let perch: { seat: Seat; x: number; z: number; ground: number; lift: number; fold: number; via: { x: number; z: number } | null; ready: boolean; since: number; held: boolean } | null = null;
+const seated = () => !!seat && !!perch?.ready;
 /** In the water, wading or swimming, rather than on land or up on a bridge. */
 let low = false;
 /** Rowing the boat, and how fast it glides. */
@@ -177,10 +182,39 @@ interface Thing { x: number; z: number; reach: number; label: () => string | nul
 function sit(s: Seat) {
   seat = s;
   fishing.cancel();
-  if (inside) { yaw = s.heading + Math.PI; pitch = 0.12; }
+  const fx = Math.sin(s.heading), fz = Math.cos(s.heading), p = player.position, x = s.x + fx * STEP, z = s.z + fz * STEP;
+  const ground = groundAt(x, z, bridgeOpen), rise = s.y - ground, ahead = (p.x - s.x) * fx + (p.z - s.z) * fz, side = (p.x - s.x) * fz - (p.z - s.z) * fx < 0 ? -1.6 : 1.6;
+  // Coming from behind, or from across the fire, you walk round.
+  const via = ahead < 0.2 || ahead > 2.6 ? { x: s.x + fx * 0.4 + fz * side, z: s.z + fz * 0.4 - fx * side } : null;
+  perch = { seat: s, x, z, ground, via, lift: Math.max(0, rise), fold: rise < 0 ? Math.acos(Math.max(-0.5, Math.cos(FOLD) + rise / STEP)) : FOLD, ready: false, since: clock, held: true };
   if (s.text) say(s.text, 6);
 }
-const sitByFire = (text: string) => sit({ x: 0, z: 2.4, heading: Math.PI, yaw: 0.75, pitch: 0.2, dist: 5, lift: 0.14, text });
+/** From the hips to the feet on the ground, when seated. */
+const STEP = 0.46;
+const sitByFire = (text: string) => { const at = seatOn(world.log, 0, 0)!; sit({ ...at, y: at.y - SEAT_HIGH, yaw: 0.75, pitch: 0.2, dist: 5, text }); };
+/** How high a seat is when your feet just reach the ground. */
+const SEAT_HIGH = 0.36;
+let resting: { x: number; z: number; thing: Thing | null } = { x: NaN, z: 0, thing: null };
+/** The rock, trunk or stump beside you, if there is a good spot on it. */
+function restHere() {
+  const { x, z } = player.position;
+  if (Math.hypot(x - resting.x, z - resting.z) < 0.05) return resting.thing;
+  resting = { x, z, thing: null };
+  if (deep()) return null;
+  const away = (p: Perch) => Math.hypot(p.x - x, p.z - z) - Math.max(p.wide, p.deep) * p.size;
+  for (const p of world.perches.filter((p) => away(p) < 1.3).sort((a, b) => away(a) - away(b))) {
+    // The side you are on first, then a little round either way
+    for (const by of [0, 0.6, -0.6, 1.2, -1.2]) {
+      const dx = x - p.x, dz = z - p.z, at = seatOn(p, p.x + dx * Math.cos(by) + dz * Math.sin(by), p.z + dz * Math.cos(by) - dx * Math.sin(by));
+      if (!at) continue;
+      const ground = groundAt(at.x + Math.sin(at.heading) * STEP, at.z + Math.cos(at.heading) * STEP, false), high = at.y - ground;
+      if (high < 0.15 || high > 1 || ground < -0.35) continue;
+      const s: Seat = { ...at, y: at.y - SEAT_HIGH, pitch: 0.2, dist: 5, text: '' };
+      return resting.thing = { x: at.x, z: at.z, reach: 9, label: () => `Sit on the ${p.name}`, use: () => sit(s) };
+    }
+  }
+  return resting.thing;
+}
 function discover(name: string, text: string) {
   if (!places.has(name)) { places.add(name); save(); sound?.discover(); }
   say(text, 6);
@@ -247,7 +281,7 @@ function thingsHere(): Thing[] {
       use: () => {
         if (s.kind === 'bench') {
           const turn = Math.atan2(s.x, s.z);
-          sit({ x: s.x, z: s.z, heading: turn + Math.PI, yaw: turn + 0.25, pitch: 0.16, dist: 5, lift: 0.05, text: '' });
+          sit({ x: s.x, z: s.z, heading: turn + Math.PI, yaw: turn + 0.25, pitch: 0.16, dist: 5, y: heightAt(s.x, s.z) + 0.05, text: '' });
         }
         discover(s.name, s.text);
       },
@@ -270,7 +304,7 @@ function nearest() {
     const d = Math.hypot(t.x - player.position.x, t.z - player.position.z);
     if (d < t.reach && d < bestD && t.label()) { best = t; bestD = d; }
   }
-  return best;
+  return best ?? restHere();
 }
 
 // ---------- Fishing ----------
@@ -280,7 +314,7 @@ function press() {
   if (cooking.fish) serve();
 }
 function castLine() {
-  if (fishing.phase !== 'idle' || seat || studio || road) return;
+  if (fishing.phase !== 'idle' || perch || studio || road) return;
   if (deep()) return say('Your hands are full of water. Swim to the shore or climb in the boat to cast.');
   const spot = findCast(player.position.x, player.position.z, heading);
   if (!spot) return say('Walk to the edge of the water to cast.');
@@ -440,11 +474,11 @@ function takePhoto() {
   // The paper goes on last, behind the picture, so no filter tints it.
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'destination-over';
-  g.fillStyle = '#fbf3e2';
+  g.fillStyle = '#f1f6f4';
   g.fillRect(0, 0, out.width, out.height);
   g.globalCompositeOperation = 'source-over';
-  g.fillStyle = '#4a372b';
-  g.font = `${Math.round(edge * 1.5)}px "Iowan Old Style", Palatino, Georgia, serif`;
+  g.fillStyle = '#17414f';
+  g.font = `${Math.round(edge * 1.5)}px Caprasimo, Georgia, serif`;
   g.textBaseline = 'middle';
   g.fillText(place.id === 'home' ? place.name : `${place.name}, ${place.country}`, edge * 1.4, h + edge * 3);
   sound?.shutter();
@@ -478,6 +512,14 @@ function toggleBook() {
 }
 
 // ---------- Travel ----------
+/** A small drawing of what stands behind the water at each place. The waterline is at 70. */
+const VIEWS: Record<PlaceId, string> = {
+  home: '<path fill="#a9a257" d="M0 70V44C40 18 80 26 120 40S200 22 240 34V70z"/><path fill="#6d8238" d="M0 70V58C60 46 120 62 240 52V70z"/><path fill="#5a3a26" d="M58 42h4v20h-4zM186 40h4v20h-4z"/><path fill="#d0722c" d="M42 44c-4-14 8-22 18-20 12-2 22 8 18 20zM170 42c-4-14 8-22 18-20 12-2 22 8 18 20z"/><path fill="#2f5b3a" d="M108 60 120 24l12 36z"/>',
+  japan: '<path fill="#6f86ab" d="M46 70 106 20h20L190 70z"/><path fill="#fff" d="m88 35 18-15h20l19 15-11 5-9-6-9 8-9-7-8 6z"/><path fill="#6f8a5a" d="M0 70V60C40 52 60 66 110 66S200 56 240 60V70z"/><path fill="#5a3a26" d="M26 40h4v26h-4z"/><path fill="#f3a9bd" d="M4 46c-6-16 10-24 24-22 16-4 30 8 24 22z"/><path fill="none" stroke="#c8382c" stroke-width="5" d="M152 72Q186 46 220 72"/>',
+  norway: '<path fill="none" stroke="#63e0a6" stroke-width="9" stroke-linecap="round" opacity=".55" d="M20 26C70 4 110 34 160 14s60 4 70 0"/><path fill="#31487a" d="M0 70V46L34 24 62 48 98 16 140 54 176 26 240 60V70z"/><path fill="#dfe9f7" d="M34 24 22 31.8 29 31 34 36 39 31.5 44 32.6zM98 16 86 26.7 93 25 98 31 104 25.5 110 26.9zM176 26 165 34.6 171 33 176 39 183 33 191 34z"/><path fill="#b8372b" d="M190 54h26v16h-26z"/><path fill="#eef4fb" d="m185 55 18-13 18 13z"/><path fill="#f7c548" d="M199 58h7v7h-7z"/>',
+  philippines: '<path fill="#5f8f74" d="M92 70C90 34 100 16 112 18s14 14 20 52z"/><path fill="#4b7d5f" d="M126 70c0-26 6-42 20-42s22 20 26 42z"/><path fill="#3f6f58" d="M196 70c0-20 6-30 14-30s14 12 16 30z"/><path fill="#f0dca6" d="M0 70V62C30 56 56 62 76 70z"/><path fill="none" stroke="#7a5534" stroke-width="4" d="M26 62Q30 42 42 30"/><path fill="none" stroke="#2f8a4c" stroke-width="5" stroke-linecap="round" d="M42 30Q28 20 18 32M42 30Q42 14 26 14M42 30Q54 14 64 24M42 30Q58 28 62 42"/>',
+  scotland: '<path fill="#8a7ba6" d="M0 70V40C50 14 90 30 130 44S210 26 240 40V70z"/><path fill="#6b5587" d="M0 70V58C60 44 130 66 240 50V70z"/><path fill="#4d4a55" d="M172 60V26h5v5h5v-5h6v5h5v-5h5v34z"/><path fill="#2b2a33" d="M182 40h6v9h-6z"/><path fill="#fff" opacity=".35" d="M0 62C60 54 150 68 240 60v6H0z"/>',
+};
 function openMap() {
   const map = $<HTMLDialogElement>('map');
   if (map.open) return map.close();
@@ -485,7 +527,7 @@ function openMap() {
   release();
   $('trips').innerHTML = PLACES.map((p) => {
     const here = p.id === place.id, fish = fishOf(p), n = fish.filter((f) => found.has(f.id)).length;
-    return `<button type="button" data-place="${p.id}" style="background:linear-gradient(${p.sky.zenith},${p.sky.haze} 58%,${p.water.shallow} 58%,${p.water.deep})"><span><strong>${p.name}</strong><small>${here ? 'You are here' : p.country}</small>${here ? 'Go for a little drive and come back.' : p.blurb}<small>${n} of ${fish.length} fish met</small></span></button>`;
+    return `<button type="button" data-place="${p.id}"><svg viewBox="0 0 240 84" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="background:linear-gradient(${p.sky.zenith},${p.sky.haze} 70%)">${VIEWS[p.id]}<path fill="${p.water.shallow}" d="M0 70h240v14H0z"/></svg><span><strong>${p.name}</strong><small>${here ? 'You are here' : p.country}, ${n} of ${fish.length} fish met</small>${here ? 'Go for a little drive and come back.' : p.blurb}</span></button>`;
   }).join('');
   map.showModal();
 }
@@ -525,7 +567,7 @@ async function change(caption: string, build: () => void) {
 /** Out onto the road. `direct` leaves the drive out. */
 async function travel(to: PlaceId, direct = false) {
   if (travelling || road) return;
-  seat = null;
+  seat = perch = null;
   clearPan();
   fishing.cancel();
   hideCard();
@@ -557,6 +599,7 @@ async function arriveAt(next: Place) {
     dog.rig.group.rotation.set(0, 0, 0);
     player.visible = true;
     $('hud').classList.remove('driving');
+    hint = '';
     setPlace(next);
     rowing = low = swam = false;
     world = createWorld(scene, next);
@@ -618,7 +661,8 @@ function stepRoad(r: Road, dt: number) {
   setText($('goal'), `${r.to === r.from ? 'A little round trip' : `On the way to ${r.to.name}`}. ${Math.ceil(r.left / 10) * 10} m to go.`);
   setText($('speed'), String(Math.round(d.speed * 3.6)));
   setText($('on-air'), dial.on ? onAir() : 'Radio off');
-  setText($('prompt'), clock < messageUntil ? message : d.speed < 1 && !paused ? (touch ? 'Push the stick up to drive' : 'W  Drive     A  D  Steer     Space  Horn') : grip < 0.7 && Math.abs(steerX) > 0.5 && d.speed > 11 ? 'Easy now, the road is slippery.' : '');
+  const parked = clock >= messageUntil && d.speed < 1 && !paused;
+  showPrompt(clock < messageUntil ? message : parked ? (touch ? 'Push the stick up to drive' : 'W  Drive     A D  Steer     Space  Horn') : grip < 0.7 && Math.abs(steerX) > 0.5 && d.speed > 11 ? 'Easy now, the road is slippery.' : '', !parked);
 }
 /** The chase camera swings round a little later than the van. */
 let trail = 0;
@@ -783,7 +827,8 @@ const MOVE: Record<string, [number, number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
 };
 canvas.addEventListener('pointerdown', (e) => {
-  if (!playing || drag || travelling) return;
+  // A click beside the open menu only closes it.
+  if (!playing || drag || travelling || $('more').matches(':popover-open')) return;
   // Holding the pointer fails while the browser is still deciding about the lock, so it is one or the other.
   if (e.pointerType === 'mouse' && throughEyes() && !road) grabMouse(); else canvas.setPointerCapture(e.pointerId);
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: fishing.phase !== 'idle' };
@@ -878,7 +923,9 @@ function toggleMute() {
   $('mute').setAttribute('aria-pressed', String(muted));
   $('mute').firstChild!.textContent = muted ? 'Sound off ' : 'Sound on ';
 }
-$('mute').addEventListener('click', () => { toggleMute(); canvas.focus(); });
+$('mute').addEventListener('click', () => { toggleMute(); });
+$('more').addEventListener('click', (e) => { if (!(e.target as Element).closest('#detail, #mute')) $('more').hidePopover(); });
+$('more').addEventListener('toggle', (e) => { if ((e as ToggleEvent).newState === 'closed') canvas.focus(); });
 $('open-book').addEventListener('click', toggleBook);
 $('open-map').addEventListener('click', openMap);
 $('open-sky').addEventListener('click', openWeather);
@@ -899,7 +946,7 @@ $('dishes').addEventListener('click', (e) => {
   $<HTMLDialogElement>('kitchen').close();
   cook(id);
 });
-$('detail').addEventListener('click', () => { chosen = !light; setDetail(chosen); save(); canvas.focus(); });
+$('detail').addEventListener('click', () => { chosen = !light; setDetail(chosen); save(); });
 for (const id of ['book', 'map', 'kitchen', 'shot', 'sky', 'radio']) $(id).addEventListener('close', () => canvas.focus());
 $('trips').addEventListener('click', (e) => {
   const to = (e.target as Element).closest<HTMLElement>('[data-place]')?.dataset.place;
@@ -941,12 +988,16 @@ function walk(dt: number) {
   speed.lerp(wish, damp(wants ? 7 : 10, dt));
   pace = speed.length() / WALK_SPEED;
   const moving = pace > 0.04;
+  if (perch) {
+    speed.set(0, 0);
+    // A key you were already holding when you sat down does not get you up again.
+    if (!wants) perch.held = false;
+    else if (!perch.held && seat) { seat = null; if (cooking.fish) clearPan(); }
+  }
   if (wants) {
-    if (seat) seat = null;
-    if (cooking.fish) clearPan();
     if (fishing.phase !== 'idle') fishing.cancel();
   }
-  if (moving && !seat) {
+  if (moving && !perch) {
     const dx = speed.x * dt, dz = speed.y * dt;
     const p = player.position;
     // Try each axis on its own, so you slide along the shore instead of sticking.
@@ -967,8 +1018,8 @@ function walk(dt: number) {
     if (!drag && !inside) yaw -= THREE.MathUtils.clamp(ix, -1, 1) * 0.9 * dt;
     if ((step01 += dt * (low ? 1.3 : 2.4) * pace) > 1) { step01 = 0; if (low) { sound?.paddle(); world.ripple(p.x, p.z); } else sound?.step(); }
   }
-  if (throughEyes() && !seat && fishing.phase === 'idle') heading = yaw + Math.PI;
-  return moving;
+  if (throughEyes() && !perch && fishing.phase === 'idle') heading = yaw + Math.PI;
+  return moving && !perch;
 }
 
 let swam = false;
@@ -1003,16 +1054,40 @@ function row(dt: number, push: number, dir: number, ix: number) {
 const turn = (from: number, to: number, k: number) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * k;
 const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
+/** Walks you to the seat, turns you round, and keeps your feet in place while you sit down and get up. Returns how briskly you walk. */
+function settleDown(dt: number) {
+  if (!perch) return 0;
+  const p = player.position, s = perch.seat;
+  if (!seat && (!perch.ready || you.eased < 0.1)) { perch = null; return 0; }
+  if (!perch.ready) {
+    const to = perch.via ?? perch, dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), go = Math.min(d, 2.4 * dt);
+    if (d > 0.001) { p.x += (dx / d) * go; p.z += (dz / d) * go; }
+    for (const t of world.trunks) {
+      const ox = p.x - t.x, oz = p.z - t.z, o = Math.hypot(ox, oz);
+      if (o < t.r && o) { p.x = t.x + (ox / o) * t.r; p.z = t.z + (oz / o) * t.r; }
+    }
+    heading = perch.via || d > 0.35 ? Math.atan2(dx, dz) : s.heading;
+    if (perch.via && d < 0.3) perch.via = null;
+    const off = player.rotation.y - s.heading;
+    // Never stuck on the way: after a while you simply sit.
+    if ((!perch.via && d < 0.04 && Math.cos(off) > 0.97) || clock - perch.since > 4) { perch.ready = true; perch.since = clock; low = false; }
+    return d > 0.04 ? 0.65 : 0.2;
+  }
+  p.x = mix(p.x, perch.x - Math.sin(s.heading) * you.back, damp(24, dt));
+  p.z = mix(p.z, perch.z - Math.cos(s.heading) * you.back, damp(24, dt));
+  heading = s.heading;
+  return 0;
+}
+
 function pose(dt: number, moving: boolean) {
-  const p = player.position;
-  if (seat) { p.x = mix(p.x, seat.x, damp(6, dt)); p.z = mix(p.z, seat.z, damp(6, dt)); heading = seat.heading; }
+  const p = player.position, stroll = settleDown(dt), sits = seated();
   const swims = !rowing && deep();
   // Stretched out while you swim, nearly upright while you tread water. Through your own eyes always upright.
   lean = mix(lean, swims ? (throughEyes() ? 0.2 : moving ? 1.2 : 0.4) : 0, damp(4, dt));
   const b = world.boat;
   if (rowing) p.set(b.position.x - Math.sin(b.rotation.y) * 0.2, 0, b.position.z - Math.cos(b.rotation.y) * 0.2);
   // Afloat, your chin stays just above the water.
-  const floor = rowing ? b.position.y + b.userData.sit - (onBridge(p.x, p.z) ? 0.25 : 0) : low ? Math.max(heightAt(p.x, p.z), 0.12 - 1.5 * Math.cos(lean) + Math.sin(clock * 1.6) * 0.03) : groundAt(p.x, p.z, bridgeOpen) + (seat ? seat.lift : 0);
+  const floor = rowing ? b.position.y + b.userData.sit - (onBridge(p.x, p.z) ? 0.25 : 0) : low ? Math.max(heightAt(p.x, p.z), 0.12 - 1.5 * Math.cos(lean) + Math.sin(clock * 1.6) * 0.03) : perch?.ready ? perch.ground + perch.lift * you.eased : groundAt(p.x, p.z, bridgeOpen);
   p.y = mix(p.y, floor, damp(rowing ? 9 : swims ? 6 : 14, dt));
   const was = player.rotation.y;
   player.rotation.y = turn(was, heading, damp(throughEyes() ? 30 : 10, dt));
@@ -1021,7 +1096,7 @@ function pose(dt: number, moving: boolean) {
   const act = studio && !moving ? POSES[studio.pose] : '';
   if (act) heading = yaw;
   if (act && act !== 'Relaxed') you.update(dt, {
-    walk: 0, look: -0.05, sit: act === 'Sit' || !!seat, right: 0.45,
+    walk: 0, look: -0.05, sit: act === 'Sit' || sits, fold: perch?.fold, right: 0.45,
     ...{ left: 0 }, ...(act === 'Wave' ? { left: 2.5 + Math.sin(clock * 9) * 0.25, bendLeft: 0.35 } : act === 'Cheer' ? { left: 2.75, right: 2.75, bendLeft: 0.2, bendRight: 0.2 } : {}),
   });
   else if (swims) {
@@ -1032,13 +1107,15 @@ function pose(dt: number, moving: boolean) {
     const k = pace ? Math.sin(stroke) : 0;
     you.update(dt, { walk: 0, sit: true, look: 0.05, tilt: 0, right: 0.62 + k * 0.2, left: 0.62 + k * 0.2, bendRight: 0.8 - k * 0.45, bendLeft: 0.8 - k * 0.45, inward: 0.35 });
   }
-  else if (cooking.fish) you.update(dt, { walk: 0, sit: true, look: 0.15, right: 0.75 + Math.sin(clock * 5) * 0.03, left: 0.4, bendRight: 0.5, inward: 0.15 });
+  else if (cooking.fish && sits) you.update(dt, { walk: 0, sit: true, fold: perch?.fold, look: 0.15, right: 0.75 + Math.sin(clock * 5) * 0.03, left: 0.4, bendRight: 0.5, inward: 0.15 });
   else you.update(dt, {
-    walk: moving ? Math.min(pace, 1.6) : 0, tilt, sit: !!seat || rowing, look: trophy ? -0.35 : 0,
-    right: (out ? 1.05 : seat ? 0.5 : throughEyes() ? 0.8 : 0.45) + casting,
-    left: trophy ? (throughEyes() ? 1.2 : 2.75) : seat ? 0.5 : out ? 0.95 : 0,
+    walk: moving ? Math.min(pace, 1.6) : stroll, tilt, sit: sits || rowing, fold: perch?.fold, dangle: (perch?.lift ?? 0) > 0.16, look: trophy ? -0.35 : 0,
+    right: (out ? 1.05 : sits ? 0.52 : throughEyes() ? 0.8 : 0.45) + casting,
+    left: trophy ? (throughEyes() ? 1.2 : 2.75) : sits ? 0.52 : out ? 0.95 : 0,
+    // Hands on your knees
+    ...(sits && !trophy ? { bendRight: 0.22, bendLeft: 0.22, inward: 0.12 } : {}),
   });
-  rod.visible = !seat && !studio && !swims && !(rowing && !out);
+  rod.visible = !perch && !studio && !swims && !(rowing && !out);
   hand.getWorldPosition(rod.position);
   player.worldToLocal(rod.position);
   // Held up to your own eyes a rod would look like a fence post, so it slims down and leans aside.
@@ -1078,6 +1155,8 @@ function tackle() {
   } else {
     const dip = fishing.phase === 'bite' ? -0.16 + Math.sin(clock * 22) * 0.07 : Math.sin(clock * 2) * 0.03;
     bobber.position.set(target.x, dip, target.z);
+    const beat = fishing.phase === 'bite' ? 0.45 : 2.4;
+    if (Math.floor(clock / beat) !== Math.floor((clock - lastDt) / beat)) world.ripple(target.x, target.z, beat < 1 ? 0.9 : 0.45);
   }
   const pos = lineGeo.attributes.position;
   for (let i = 0; i < LINE_POINTS; i++) {
@@ -1094,6 +1173,7 @@ function lookThroughEyes(dt: number) {
     yaw = turn(yaw, heading + Math.PI, damp(3, dt));
     pitch = mix(pitch, 0.14, damp(2.2, dt));
   }
+  if (seat && perch && !drag && (!perch.ready || you.sat < 1)) { yaw = turn(yaw, seat.heading + Math.PI, damp(3, dt)); pitch = mix(pitch, 0.12, damp(3, dt)); }
   headBone.getWorldPosition(brow);
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw), p = player.position;
   // Follow the head up and down only softly: a bobbing view makes people queasy.
@@ -1106,13 +1186,13 @@ function lookThroughEyes(dt: number) {
 function frameCamera(dt: number) {
   air.uBare.value = throughEyes() ? 0.42 + Math.max(0, pitch - 0.5) * 1.1 : 0; // looking down, your own chest would be cut open
   if (throughEyes()) return lookThroughEyes(dt);
-  if (seat && !drag) { yaw = turn(yaw, seat.yaw, damp(1.6, dt)); pitch = mix(pitch, seat.pitch, damp(1.6, dt)); }
+  if (seat && !drag) { if (seat.yaw !== undefined) yaw = turn(yaw, seat.yaw, damp(1.6, dt)); pitch = mix(pitch, seat.pitch, damp(1.6, dt)); }
   if (fishing.phase !== 'idle' && !drag) {
     // Look over the shoulder, so the bobber is never hidden behind the player.
     yaw = turn(yaw, heading + Math.PI + 0.55, damp(2.2, dt));
     pitch = mix(pitch, 0.36, damp(2.2, dt));
   }
-  let d = seat ? seat.dist : dist;
+  let d = near01 = mix(near01, seat ? Math.min(seat.dist, dist) : dist, damp(seat || perch ? 1.8 : 12, dt));
   look.copy(player.position).setY(Math.max(player.position.y + 1.35, 0.7));
   if (fishing.phase !== 'idle') look.lerp(prev.set(target.x, 0.6, target.z), 0.3);
   const back = () => eye.set(look.x + Math.sin(yaw) * Math.cos(pitch) * d, look.y + Math.sin(pitch) * d, look.z + Math.cos(yaw) * Math.cos(pitch) * d);
@@ -1125,9 +1205,32 @@ function frameCamera(dt: number) {
   camera.lookAt(aim);
 }
 const aim = new THREE.Vector3();
+/** How far the camera stands off, easing in when you sit. */
+let near01 = 6.5;
 
+let hint = '', hintAt = 0;
+/** Shows the prompt. Something you can do gets a float, with its key on it. Something said does not. */
+function showPrompt(text: string, said: boolean) {
+  const el = $('prompt');
+  if (el.dataset.text === text) return;
+  el.classList.toggle('say', said);
+  el.classList.toggle('bite', fishing.phase === 'bite');
+  el.dataset.text = text;
+  el.replaceChildren(...text.split(/ {5}/).map((part) => {
+    const [, key, rest] = part.match(/^(Space|[A-Z](?: [A-Z])*) {2}(.*)$/) ?? [];
+    if (!part || said) return part;
+    const box = document.createElement('kbd'), span = document.createElement('span');
+    box.className = 'float';
+    box.textContent = key ?? '';
+    span.append(box, rest ?? part);
+    return span;
+  }));
+}
 function hud() {
-  setText($('goal'), goal());
+  const now = goal();
+  if (now !== hint) { hint = now; hintAt = clock; setText($('goal'), now); }
+  // The hint steps aside once you have had time to read it. Opening the menu brings it back.
+  $('goal').classList.toggle('read', clock - hintAt > 12);
   setText($('count'), `${found.size}/${FISH.length}`);
   const reeling = fishing.phase === 'reeling';
   $('reel').hidden = !reeling;
@@ -1143,22 +1246,23 @@ function hud() {
     $('pan-mark').style.left = `${cooking.heat * 100}%`;
     setText($('pan-tip'), { soft: 'Sizzling gently...', golden: 'Golden! Take it off when you like.', toasty: 'Getting toasty.' }[cooking.doneness]);
   }
-  let text = clock < messageUntil ? message : '';
+  let text = clock < messageUntil ? message : '', said = !!text;
   const tell = (keyText: string, tapText: string) => (touch ? tapText : keyText);
   promptCasts = false;
-  if (fishing.phase === 'bite') text = tell('A bite! Click or press Space', 'A bite! Tap!');
+  if (fishing.phase === 'bite') { text = tell('Space  A bite! Hook it', 'A bite! Tap'); said = false; }
   else if (reeling || studio) text = '';
-  else if (cooking.fish) text = tell('Space  Take it off the fire', 'Take it off the fire');
-  else if (!text && fishing.phase === 'waiting') text = 'Watch the bobber...';
+  else if (cooking.fish) { text = tell('Space  Take it off the fire', 'Take it off the fire'); said = false; }
+  else if (!text && fishing.phase === 'waiting') { text = 'Watch the bobber'; said = true; }
   else if (!text && fishing.phase === 'idle') {
-    const near = seat ? null : nearest();
+    const near = perch ? null : nearest();
     const p = player.position;
-    if (seat) text = tell('E  Stand up', 'Stand up');
-    else if (near) text = tell(`E  ${near.label()}${rowing || (near.use === board && !deep()) ? '     Space  Fish' : ''}`, near.label()!);
-    else if (!deep() && findCast(p.x, p.z, heading)) { text = tell('Click or press Space to cast', 'Tap to cast'); promptCasts = true; }
+    // Any step gets you up as well, so the hint does not stay in your view.
+    if (perch) text = seat && (touch || clock - perch.since < 6) ? tell('E  Stand up', 'Stand up') : '';
+    else if (near) text = tell(`E  ${near.label()}${rowing || ((near.use === board || near === resting.thing) && !deep() && findCast(p.x, p.z, heading)) ? '     Space  Fish' : ''}`, near.label()!);
+    else if (!deep() && findCast(p.x, p.z, heading)) { text = tell('Space  Cast', 'Tap to cast'); promptCasts = true; }
     else if (biscuitNear() && !friends.has('Biscuit')) text = tell('E  Pet Biscuit', 'Pet Biscuit');
   }
-  setText($('prompt'), text);
+  showPrompt(text, said);
 }
 
 let lastDt = 0;
@@ -1219,7 +1323,8 @@ function step(dt: number) {
     // Title view: camp in the foreground, drifting slowly.
     const a = 1.15 + Math.sin(clock * 0.07) * 0.12;
     camera.position.set(Math.sin(a) * 12, 4.6, Math.cos(a) * 12);
-    aim.set(-3, 2.2, 3);
+    // Aimed low, because the lake of the title covers the bottom half.
+    aim.set(-3, -0.8, 3);
     camera.lookAt(aim);
   }
 }
@@ -1276,7 +1381,7 @@ setText($('start'), 'Step outside');
 if (import.meta.env.DEV) {
   Object.assign(window, { game: {
     renderer, scene, camera, player, dog, fishing, nearest, board, leaveBoat, water: () => ({ low, rowing, deep: deep(), glide, lean }), basket, settle, found, places, friends, sticks, fires, step, draw, toggleView, keys, travel, act, cook, serve, toggleStudio, setDetail, world: () => world, road: () => road, forecast, dial, records, weather, weatherTurned, air, trophies, doused: () => doused, arriveAt, sound: () => sound, 
-    state: () => ({ inside, yaw, pitch, pace, at: place.id, phase: fishing.phase, bridgeOpen, light, cooking: cooking.fish?.id ?? null, heat: cooking.heat, studio, basket: Object.fromEntries(basket), cooked: [...cooked], seated: !!seat, ratio, glow, goal: goal(), prompt: $('prompt').textContent, sticks: sticksHere() }),
+    state: () => ({ inside, yaw, pitch, pace, at: place.id, phase: fishing.phase, bridgeOpen, light, cooking: cooking.fish?.id ?? null, heat: cooking.heat, studio, basket: Object.fromEntries(basket), cooked: [...cooked], seated: seated(), sat: you.sat, ratio, glow, goal: goal(), prompt: $('prompt').textContent, sticks: sticksHere() }),
     face: (y: number, p = pitch, d = dist) => { yaw = y; pitch = p; dist = d; },
     freeze: () => renderer.setAnimationLoop(null),
   } });

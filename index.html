@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cozy Camping and Fishing</title>
 <meta name="claude:search" content="A cozy 3D camping and fishing game for the browser. Take a camper van to Home Valley, Blossom Lake in Japan, Aurora Fjord in Norway, Turquoise Lagoon in the Philippines and Heather Loch in Scotland. Catch 30 real species of fish, choose the weather, drive the van from country to country, tune a radio with real stations from Jakarta, Yogyakarta, New York and Tokyo, cook at the campfire, take photos, look around in first person, meet friendly locals and pet Biscuit the dog. Works with keyboard, mouse or touch.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M2 16c6-9 15-9 21-2l7-5v14l-7-5c-6 7-15 7-21-2z' fill='%23d9743f'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M2 16c6-9 15-9 21-2l7-5v14l-7-5c-6 7-15 7-21-2z' fill='%23d8322a'/></svg>">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
@@ -17,6 +17,9 @@
   <div id="tools">
     <button id="open-book" type="button">Logbook <span id="count">0/30</span> <kbd>L</kbd></button>
     <button id="open-map" type="button">Travel <kbd>T</kbd></button>
+    <button id="open-more" type="button" popovertarget="more">Menu</button>
+  </div>
+  <div id="more" popover>
     <button id="open-sky" type="button">Weather <kbd>C</kbd></button>
     <button id="open-radio" type="button">Radio <kbd>R</kbd></button>
     <button id="open-photo" type="button">Photo <kbd>P</kbd></button>
@@ -81,20 +84,19 @@
   <h2 id="radio-title">Radio</h2>
   <div id="regions" role="group" aria-label="Region"></div>
   <div id="set">
-    <p id="reading"><strong id="fm">99.10</strong> FM</p>
+    <p id="reading"><strong id="fm">99.10</strong> FM <button id="radio-on" type="button"></button></p>
     <p id="station" role="status"></p>
     <p id="song"></p>
     <div id="scale"><div id="marks" aria-hidden="true"></div><span id="needle" aria-hidden="true"></span><input id="tune" type="range" min="87.5" max="108" step="0.05" aria-label="Frequency"></div>
   </div>
-  <label class="onair"><input id="live" type="checkbox"> Play the real broadcast</label>
-  <p class="small">Live sound comes straight from the station, found through <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>, and uses your internet. The stations have no part in this game.</p>
   <div class="knobs">
     <button id="seek-down" type="button">Seek down</button> <button id="seek-up" type="button">Seek up</button>
     <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05"></label>
-    <button id="radio-on" type="button"></button>
   </div>
   <div id="presets" role="group" aria-label="Stations"></div>
-  <form method="dialog"><button>Keep listening</button></form>
+  <label class="onair"><input id="live" type="checkbox"> Play the real broadcast</label>
+  <p class="small">Live sound comes straight from the station, found through <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>, and uses your internet. The stations have no part in this game.</p>
+  <form method="dialog"><button>Done</button></form>
 </dialog>
 
 <dialog id="kitchen" aria-labelledby="kitchen-title">
@@ -113,9 +115,13 @@
 <div id="veil" role="status"></div>
 
 <main id="title">
-  <h1>Cozy Camping <br>and Fishing</h1>
-  <p>A tent, a camper van, a dog named Biscuit, and five quiet places to fish. Nothing here can go wrong.</p>
-  <button id="start" type="button" disabled>Packing the van...</button>
+  <i class="wave far" aria-hidden="true"></i>
+  <button id="start" type="button" disabled>Packing the van</button>
+  <i class="wave" aria-hidden="true"></i>
+  <div>
+    <h1>Cozy Camping <br>and Fishing</h1>
+    <p>A tent, a camper van, a dog named Biscuit, and five quiet places to fish. Nothing here can go wrong.</p>
+  </div>
   <dl class="keys">
     <div><dt>W A S D</dt><dd>walk, swim, row</dd></div>
     <div><dt>Drag</dt><dd>look around</dd></div>

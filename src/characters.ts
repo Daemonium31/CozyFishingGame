@@ -14,9 +14,13 @@ export interface Pose {
   inward?: number;
   /** Leaning into a turn. */ tilt?: number;
   /** Lying forward in the water, in radians. */ swim?: number;
+  /** Sitting: how far the thighs fold up, a quarter turn on an ordinary seat and more on a low one. */ fold?: number;
+  /** Sitting high enough for the feet to swing. */ dangle?: boolean;
 }
 export const REST: Pose = { walk: 0, sit: false, right: 0, left: 0, look: 0 };
 
+/** How far the thighs fold on a seat of ordinary height. */
+export const FOLD = 1.45;
 const WOMEN = new Set(['Woman', 'Hiker']);
 type Parts = () => THREE.BufferGeometry[];
 const ball = (r: number, color: string, at: Vec3, size: Vec3 = [1, 1, 1]) => part(new THREE.IcosahedronGeometry(r, 1), color, at, [0, 0, 0], size);
@@ -61,6 +65,13 @@ export class Person {
   private hips: THREE.Object3D;
   private hipRest: number;
   private stride = 0;
+  private thigh = 0;
+  private fold = FOLD;
+  /** From standing (0) to sitting (1), and the same eased at both ends. */
+  sat = 0;
+  eased = 0;
+  /** How far the hips are behind the feet, so the feet can stay where they are while you sit down. */
+  get back() { return this.thigh * Math.sin(this.fold * this.eased); }
   private time = Math.random() * 9;
   private eyes?: THREE.Mesh;
   private eyeTall = 1;
@@ -78,6 +89,7 @@ export class Person {
       const bone = this.rig.bones.get(name)!;
       this.joints.set(name, { bone, parent: bone.parent!.getWorldQuaternion(new THREE.Quaternion()), rest: bone.quaternion.clone(), angle: new THREE.Vector2() });
     }
+    this.thigh = this.joints.get('UpperLegL')!.bone.getWorldPosition(v).distanceTo(this.joints.get('LowerLegL')!.bone.getWorldPosition(w));
     this.hips = this.group.children[0];
     this.hipRest = this.hips.position.y;
     this.face(look);
@@ -159,24 +171,29 @@ export class Person {
     const c = Math.cos(this.stride);
     // Standing still, weight drifts from one leg to the other.
     const lean = p.walk || p.sit ? 0 : Math.sin(this.time * 0.42) * 0.035;
-    this.bend('UpperLegL', p.sit ? -1.45 : -s, -lean, k);
-    this.bend('UpperLegR', p.sit ? -1.45 : s, -lean, k);
-    this.bend('LowerLegL', p.sit ? 1.35 : knee(c), 0, k);
-    this.bend('LowerLegR', p.sit ? 1.35 : knee(-c), 0, k);
+    // Sitting down takes a second, getting up a little less. Knees, hips and back all follow the same curve.
+    this.sat = Math.min(1, Math.max(0, this.sat + (p.sit ? dt / 1.05 : -dt / 0.8)));
+    if (p.sit) this.fold = p.fold ?? FOLD;
+    const e = this.eased = this.sat * this.sat * (3 - 2 * this.sat), up = 1 - e, a = this.fold * e, bow = Math.sin(Math.PI * this.sat) * 0.5;
+    const legs = this.sat ? Math.max(k, Math.min(1, this.sat * 4)) : k, kick = p.dangle ? Math.sin(this.time * 1.9) * 0.16 * e : 0;
+    this.bend('UpperLegL', -s * up - a, -lean - 0.06 * e, legs);
+    this.bend('UpperLegR', s * up - a, -lean + 0.06 * e, legs);
+    this.bend('LowerLegL', knee(c) * up + Math.max(0, a - 0.1 * e) + kick, 0, legs);
+    this.bend('LowerLegR', knee(-c) * up + Math.max(0, a - 0.1 * e) - kick, 0, legs);
     const down = 1.22, easy = p.sit ? 0.7 : 0.25 + p.walk * 0.4, inward = p.inward ?? 0;
     this.bend('UpperArmL', -p.left + (p.left ? 0 : s * 0.8) + breathe, -down - inward * 0.3, k);
     this.bend('UpperArmR', -p.right + (p.right ? 0 : -s * 0.8) + breathe, down + inward * 0.3, k);
     this.bend('LowerArmL', inward, -(p.bendLeft ?? easy), k, Y);
     this.bend('LowerArmR', inward, p.bendRight ?? easy, k, Y);
-    this.bend('Head', breathe + p.look, Math.sin(this.time * 0.31) * 0.05 - lean, k);
-    this.bend('Torso', p.walk * p.walk * 0.07 + breathe * 0.5, lean, k);
-    const drop = p.sit ? -0.42 : Math.sin(this.stride) ** 2 * 0.045 * p.walk;
+    this.bend('Head', breathe + p.look - bow * 0.5, Math.sin(this.time * 0.31) * 0.05 - lean, k);
+    this.bend('Torso', p.walk * p.walk * 0.07 + breathe * 0.5 + bow, lean, k);
+    const drop = -this.thigh * (1 - Math.cos(a)) + Math.sin(this.stride) ** 2 * 0.045 * p.walk * up;
     // Hips swing with each step, and the whole body leans into a turn.
     this.hips.rotation.y += (s * 0.16 - this.hips.rotation.y) * k;
     this.hips.rotation.z += ((p.tilt ?? 0) - this.hips.rotation.z) * k * 0.5;
     this.hips.rotation.x += ((p.swim ?? 0) - this.hips.rotation.x) * k;
     this.hips.position.z = -0.95 * Math.sin(this.hips.rotation.x);
-    this.hips.position.y += (this.hipRest + drop - this.hips.position.y) * k;
+    this.hips.position.y += (this.hipRest + drop - this.hips.position.y) * legs;
     // A quick blink every few seconds, now and then a double one.
     const blink = this.time % 4.1;
     this.eyes!.scale.y = this.eyeTall * (blink < 0.13 || (blink > 0.3 && blink < 0.4 && this.time % 12.3 < 4.1) ? 0.12 : 1);

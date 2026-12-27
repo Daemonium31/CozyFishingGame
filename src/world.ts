@@ -8,6 +8,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFire } from './flame';
 import type { Stage } from './weather';
 import { Animal, Person } from './characters';
+import type { Perch } from './seats';
 import { Rig, shape, type Paint } from './models';
 
 const time = air.uTime;
@@ -90,6 +91,9 @@ function ground(paint: ReturnType<typeof painter>, trunks: Trunk[]) {
   });
 }
 
+/** Rings on the water: x, z, how wide the ring is, how strong. The box holds them all, so water outside it does no work. */
+const RIPPLES = 8, ripples = { value: Array.from({ length: RIPPLES }, () => new THREE.Vector4()) }, rippled = { value: new THREE.Vector4() };
+
 function water(p: Place) {
   // Lies in the XY plane and is laid flat by turning the mesh, because the mirror expects that.
   const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 180, 180);
@@ -121,7 +125,7 @@ function water(p: Place) {
     transparent: true,
     uniforms: {
       uMirror: glass.uniforms.tDiffuse, uMirrorAt: glass.uniforms.textureMatrix, uFine: air.uFine,
-      uTime: time, uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uGlow: color(p.sky.light),
+      uTime: time, uRipples: ripples, uRippled: rippled, uSun: { value: new THREE.Vector3(...p.sky.sun).normalize() }, uHaze: color(p.sky.haze), uGlow: color(p.sky.light),
       uWavesMap: { value: waves }, uSurface: air.uSurface, uZenith: color(p.sky.zenith), uShallow: color(p.water.shallow), uDeep: color(p.water.deep), uSheen: color(p.water.sheen), uRain: air.uRain, uWind: air.uWind, uDull: { value: 0 },
       uFlow: { value: new THREE.Vector2(...p.flow) }, uFog: { value: new THREE.Vector2(...p.sky.fog) }, uWaves: { value: p.sound.waves ? 1 : 0 }, uNight: { value: p.sky.night ? 1 : 0 },
     },
@@ -136,7 +140,7 @@ function water(p: Place) {
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
       }`,
     fragmentShader: `
-      uniform float uTime, uWaves, uNight, uFine, uRain, uWind, uDull; uniform sampler2D uWavesMap, uSurface, uMirror; varying vec4 vMirror; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog, uFlow;
+      uniform float uTime, uWaves, uNight, uFine, uRain, uWind, uDull; uniform sampler2D uWavesMap, uSurface, uMirror; varying vec4 vMirror; uniform vec3 uZenith, uSun, uHaze, uGlow, uShallow, uDeep, uSheen; uniform vec2 uFog, uFlow; uniform vec4 uRipples[${RIPPLES}], uRippled;
       varying vec3 vWorld; varying float vDepth; varying float vFlow;
       vec2 wave(vec2 p, vec2 dir, float freq, float speed) { return dir * cos(dot(p, dir) * freq + uTime * speed); }
       /** Rings where drops land: each cell of a grid gets one, again and again, somewhere new. */
@@ -146,6 +150,19 @@ function water(p: Place) {
         vec2 at = .25 + .5 * fract(sin(vec2(dot(c + turn, vec2(269.5, 183.3)), dot(c - turn, vec2(113.5, 71.9)))) * 43758.5), d = p - c - at;
         float r = length(d);
         return step(own, uRain) * normalize(d + 1e-4) * sin((r - k * .42) * 46.) * smoothstep(.1, .0, abs(r - k * .42)) * (1. - k);
+      }
+      /** Waves spreading from whatever touched the water: which way they lean (xy) and how high they stand (z). */
+      vec3 spread(vec2 p) {
+        vec3 all = vec3(0.);
+        for (int i = 0; i < ${RIPPLES}; i++) {
+          vec4 k = uRipples[i];
+          vec2 d = p - k.xy;
+          float r = length(d) + 1e-4, off = r - k.z, wide = off > 0. ? .1 + k.z * .05 : .22 + k.z * .3;
+          // Crisp in front, a few fainter waves following inside. The waves grow longer as they travel.
+          float body = k.w * exp(-off * off / (wide * wide)), turn = off * 19. / (1. + k.z * .3);
+          all += body * vec3(d / r * cos(turn), sin(turn));
+        }
+        return all;
       }
       void main() {
         // Point q is carried along by the current. The two are mixed by strength, never stretched, so a river can meet a lake.
@@ -161,6 +178,12 @@ function water(p: Place) {
         chop = mix(chop, texture2D(uWavesMap, q * .19).rg + texture2D(uWavesMap, q.yx * .083 + .4).rg - 1., vFlow);
         vec2 fine = (slope * .035 + chop * (.16 + .08 * uWaves) * (.5 + uWind * 1.7)) / (1. + dist * .03);
         if (uRain > .02 && dist < 45.) fine += (rings(p * 1.7, uTime * 1.6) + rings(p * 2.9 + 7.3, uTime * 1.9)) * .34 * smoothstep(45., 12., dist);
+        float crest = 0.;
+        if (all(greaterThan(vWorld.xz, uRippled.xy)) && all(lessThan(vWorld.xz, uRippled.zw))) {
+          vec3 s = spread(vWorld.xz) * smoothstep(70., 15., dist);
+          fine += s.xy * .3;
+          crest = s.z;
+        }
         vec3 n = normalize(vec3(fine.x, 1., fine.y));
         float edge = pow(1. - max(dot(eye, n), 0.), 3.);
         vec3 col = mix(uShallow, uDeep, smoothstep(0., mix(1.6, 2.2, uWaves), vDepth));
@@ -179,6 +202,7 @@ function water(p: Place) {
           vec3 facet = normalize(vec3(fine.x + tips.x * .28, 1., fine.y + tips.y * .28));
           col += uGlow * pow(max(dot(reflect(-eye, facet), uSun), 0.), 260.) * 2.6 * smoothstep(90., 20., dist);
         } else col = mix(col, mix(above, uSheen, .3), .06 + edge * .72);
+        col *= 1. + crest * .3;
         // Caustic net in the shallows
         float net = 1.15 * abs(sin(p.x * 1.9 + slope.y * .8 + chop.x * 2.) + sin(p.y * 2.1 + slope.x * .8 + chop.y * 2.));
         col += uGlow * smoothstep(.22, .0, net) * smoothstep(1.4, .1, vDepth) * .13 * (1. - uNight);
@@ -288,14 +312,15 @@ export const tuft = (tall: number, w: number, n: number) => {
 };
 
 function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>) {
-  const trunks: Trunk[] = [], fields: Field[] = [], o = new THREE.Object3D(), tint = new THREE.Color();
+  const trunks: Trunk[] = [], fields: Field[] = [], perches: Perch[] = [], o = new THREE.Object3D(), tint = new THREE.Color();
   const keep: { x: number; z: number }[] = [...p.spots, ...p.locals, VAN];
   const clear = (x: number, z: number, room: number) => Math.hypot(x, z) > 7.5 + room && pathDistance(p, x, z) > 1.4 + room
     && keep.every((k) => Math.hypot(x - k.x, z - k.z) > 3.5 + room) && p.sticks.every(([sx, sz]) => Math.hypot(x - sx, z - sz) > 1 + room);
 
   /** Scatters copies of one shape. With `near`, only copies around the player are drawn, out to that many times the reach of the grass. */
   function scatter(geo: THREE.BufferGeometry, mat: THREE.Material, count: number, size: readonly [number, number], fits: (x: number, z: number, h: number) => boolean,
-    opt: { shadows?: boolean; matchGround?: boolean; reach?: number; lift?: number; near?: number; rich?: boolean; coat?: THREE.BufferGeometry | null; placed?: (x: number, z: number, s: number) => void } = {}) {
+    opt: { shadows?: boolean; matchGround?: boolean; reach?: number; lift?: number; near?: number; rich?: boolean; coat?: THREE.BufferGeometry | null; seat?: string; placed?: (x: number, z: number, s: number) => void } = {}) {
+    const box = opt.seat && new THREE.Box3().setFromBufferAttribute(geo.attributes.position as THREE.BufferAttribute), pos = geo.attributes.position.array;
     const spots: Field['spots'] = [];
     for (let tries = 0; spots.length < count && tries < count * 40; tries++) {
       const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * (opt.reach ?? 118), x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
@@ -307,6 +332,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
       o.updateMatrix();
       if (opt.matchGround) paint(tint, x, z, h); else tint.setHSL(0.09, 0.3, 0.84 + rand() * 0.14);
       spots.push({ x, z, matrix: o.matrix.clone(), color: tint.clone() });
+      if (box) perches.push({ x, y: o.position.y, z, turn: o.rotation.y, size: s, name: opt.seat === 'rock' && box.max.y * s > 0.85 ? 'boulder' : opt.seat!, pos, wide: box.max.x, deep: box.max.z });
       opt.placed?.(x, z, s);
     }
     if (opt.coat) {
@@ -352,7 +378,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
 
   const snowy = p.id === 'norway';
   for (const [m, n] of snowy ? [['Rock_Snow_1', 40], ['Rock_Snow_4', 60]] as const : [['Rock_1', 25], ['Rock_3', 40], ['Rock_5', 40], ['Rock_Moss_1', 20], ['Rock_Moss_4', 35]] as const)
-    scatter(shade(shape(m, 0.75, { Rock: p.ground.rock, Snow: '#f4f9ff', Green: p.ground.grassA }), 0.8, 1.15), solid, n, [0.5, 1.9], (x, z, h) => h > -0.2 && clear(x, z, 0.4) && Math.abs(z - (p.bridge?.z ?? 99)) > 3, { shadows: true });
+    scatter(shade(shape(m, 0.75, { Rock: p.ground.rock, Snow: '#f4f9ff', Green: p.ground.grassA }), 0.8, 1.15), solid, n, [0.5, 1.9], (x, z, h) => h > -0.2 && clear(x, z, 0.4) && Math.abs(z - (p.bridge?.z ?? 99)) > 3, { shadows: true, seat: 'rock' });
 
   // Undergrowth from the model packs
   const wild: [string, number, number, Paint][] = snowy ? [['Bush_Snow_1', 0.8, 60, { Green: '#4f8078', Snow: '#f4f9ff' }], ['WoodLog', 0.6, 8, { Wood: '#6b5a52' }]] : [
@@ -360,7 +386,7 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
     ['Plant_1', 0.4, 90, { Green: '#7fae58' }], ['Plant_3', 0.65, 70, { DarkGreen: '#5f9a5a' }], ['Plant_5', 0.8, 45, { Yellow: '#c5cf6c', Pink: p.flowers[2] }],
     ['Flowers', 0.6, 120, { Green: '#7fae58', Cyan: p.flowers[0], Yellow: '#ffd86b' }], ['WoodLog_Moss', 0.55, 9, { Green: '#7fae58' }], ['TreeStump_Moss', 0.55, 14, { Green: '#7fae58' }],
   ];
-  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { coat: m.startsWith('Bush') ? leaves(shape(m, tall, colors), 420, 0.085) : null, shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45 });
+  for (const [m, tall, n, colors] of wild) scatter(shade(shape(m, tall, colors), 0.8, 1.15), brush, n, [0.7, 1.35], (x, z, h) => h > 0.85 && h < 16 && clear(x, z, 0.2) && noise(x * 0.1 + tall * 50, z * 0.1) > 0.4, { coat: m.startsWith('Bush') ? leaves(shape(m, tall, colors), 420, 0.085) : null, shadows: m.startsWith('Bush') || m.includes('Log'), reach: 90, near: 1.45, seat: m.includes('Log') ? 'log' : m.includes('Stump') ? 'stump' : undefined });
 
   // Grass takes the colour of the ground beneath it and lightens toward the tips.
   if (!snowy) for (const [n, reach] of [[9000, 92], [5000, 34]]) scatter(tuft(0.42, 0.042, 6), grassy, n, [0.6, 1.5], (x, z, h) => h > (palms ? 1.5 : 0.75) && h < 14 && Math.hypot(x, z) > 4.6 && Math.hypot(x + 3.6, z + 2.9) > 1.9 && Math.hypot(x - 4.4, z + 4.6) > 2.3 && Math.hypot(x - VAN.x, z - VAN.z) > 2 && pathDistance(p, x, z) > 1.1 && noise(x * 0.13, z * 0.13 + 50) > 0.28, { matchGround: true, reach, near: 1 });
@@ -394,7 +420,14 @@ function plants(scene: THREE.Group, p: Place, paint: ReturnType<typeof painter>)
     part(new THREE.ConeGeometry(0.035, 0.05, 4, 1, true), '#ffd86b', [0, 0.345, 0]),
   ]).geometry, grassy, drift ? 1900 : 330, [0.55, 1.15], (x, z, h) => h > 0.8 && h < 12 && pathDistance(p, x, z) > 1.1 && Math.hypot(x, z) > 5.2 && (drift ? noise(x * 0.055 + petal.charCodeAt(1) * 3, z * 0.055 + petal.charCodeAt(2)) > 0.66 : noise(x * 0.17 + petal.charCodeAt(1), z * 0.17) > 0.55), { reach: drift ? 74 : 88, near: 1, rich: drift });
   if (p.id === 'home' || p.id === 'japan') scatter(shape('Lilypad', 0.16, { Green: '#79a758', Pink: '#fbb9cb' }), solid, 34, [0.7, 1.4], (x, z, h) => h < -0.4 && p.waters[0].near(x, z) < -2.5 && noise(x * 0.3, z * 0.3) > 0.5 && (p.id === 'japan' || x < -30), { reach: 65, lift: 0.02 });
-  return { trunks, fields };
+  // Places to rest: broad flat boulders, fallen trunks and stumps, beside the water and along the paths
+  const flat = shape(snowy ? 'Rock_Snow_4' : 'Rock_3', 0.5, { Rock: p.ground.rock, Snow: '#f4f9ff', Green: p.ground.grassA }), wood = { Wood: snowy ? '#6b5a52' : '#8f6a4a', Green: '#7fae58' };
+  for (const [seat, geo, n] of [['rock', flat.scale(1.5, 1, 1.25), 16], ['log', shape('WoodLog', 0.55, wood), 12], ['stump', shape('TreeStump_Moss', 0.5, wood), 12]] as const)
+    scatter(shade(geo, 0.8, 1.15), solid, n, [0.9, 1.2], (x, z, h) => {
+      const shore = Math.min(...p.waters.map((w) => w.near(x, z))), path = pathDistance(p, x, z);
+      return h > 0.5 && h < 9 && ((shore > 0.5 && shore < 5) || path < 3.6) && clear(x, z, 0.5) && trunks.every((t) => Math.hypot(t.x - x, t.z - z) > t.r + 1.6) && perches.every((q) => Math.hypot(q.x - x, q.z - z) > 3);
+    }, { shadows: true, reach: 72, seat });
+  return { trunks, fields, perches };
 }
 
 function spotMesh(s: Spot): THREE.Object3D {
@@ -548,7 +581,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   scene.add(root);
   scene.fog = new THREE.Fog(p.sky.haze, ...p.sky.fog);
   const sunDir = new THREE.Vector3(...p.sky.sun).normalize(), dome = sky(p), paint = painter(p);
-  const { trunks, fields } = plants(root, p, paint);
+  const { trunks, fields, perches } = plants(root, p, paint);
   const lake = water(p);
   const reflect = lake.reflect as unknown as (this: Reflector, r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) => void;
   root.add(dome, ...ground(paint, trunks), ...lake.sheets);
@@ -590,7 +623,10 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   // ----- Camp -----
   at(build([shape('Tent', 2.1, { Green: p.tent[0], LightGreen: p.tent[1], DarkWood: '#7a5639', Black: '#4a3a34' })]), 4.4, -4.6, -0.75);
   trunks.push({ x: 4.4, z: -4.6, r: 2 });
-  at(build([place(shape('WoodLog', 0.62, { Wood: '#9a6f4b', Mushroom_Top: '#ef7d5b', Mushroom_Bottom: '#f7ecd8' }), [0, 0, 0], [0, Math.PI / 2, 0])]), 0, 2.5);
+  const bench = place(shape('WoodLog', 0.62, { Wood: '#9a6f4b', Mushroom_Top: '#ef7d5b', Mushroom_Bottom: '#f7ecd8' }), [0, 0, 0], [0, Math.PI / 2, 0]), long = new THREE.Box3().setFromBufferAttribute(bench.attributes.position as THREE.BufferAttribute).max;
+  const log: Perch = { x: 0, y: heightAt(0, 2.5), z: 2.5, turn: 0, size: 1, name: 'log', pos: bench.attributes.position.array.slice(), wide: long.x, deep: long.z };
+  perches.push(log);
+  at(build([bench]), 0, 2.5);
   at(build([place(shape('Bonfire', 0.36, { Wood: '#7a5136', WoodSide: '#c99a66', Stone_Dark: '#857b6f', Stone_Light: '#a59b8c' }))]), 0, 0);
   trunks.push({ x: 0, z: 0, r: 0.95 });
   // Kettle on a tripod, a blanket with a picnic, and things left lying about by someone on holiday
@@ -854,20 +890,9 @@ export function createWorld(scene: THREE.Scene, p: Place) {
   root.add(motes);
   const tallness = fall ? 11 : 6;
 
-  const rings = Array.from({ length: 6 }, () => {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false }));
-    m.userData.age = 9;
-    m.renderOrder = 3;
-    root.add(m);
-    return m;
-  });
+  const rings = ripples.value.map(() => ({ x: 0, z: 0, age: 9, big: 1 }));
   let nextRing = 0, bridgeAge = -1, fireSize = 0, fuel = 1, leap = 4;
-  const ripple = (x: number, z: number, big = 1) => {
-    const m = rings[nextRing++ % rings.length];
-    m.position.set(x, 0.05, z);
-    m.userData.age = 0;
-    m.userData.big = big;
-  };
+  const ripple = (x: number, z: number, big = 1) => { rings[nextRing++ % RIPPLES] = { x, z, age: 0, big }; };
 
   people.forEach((w) => shadows.add(w.who.group, 0.95));
   const shelters = people.map((w, i) => { const m = umbrella(['#d9604a', '#3f9a98', '#e8b84a'][(i + p.id.length) % 3]); m.position.set(0.1, w.look.doing === 'knit' ? 1.75 : 2.05, 0); w.who.group.add(m); return m; });
@@ -893,7 +918,7 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       // Whoever moves would leave their shadow behind, so they keep only the soft patch under them.
       for (const who of [...people.map((w) => w.who.group), ...animals.map((a) => a.rig.group), ...(swimmer ? [swimmer.group] : [])]) castsShadow(who, !on);
     },
-    place: p, trunks, sticks, people, ripple,
+    place: p, trunks, perches, log, sticks, people, ripple,
     /** Before each frame: plants what the camera can see, then draws what the water mirrors. Grass, mist and specks are left out: nobody misses them in a rippled picture. */
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const { x, z } = air.uFoot.value;
@@ -1013,12 +1038,12 @@ export function createWorld(scene: THREE.Scene, p: Place) {
       flutter?.update(t);
       for (const c of clouds) { c.position.x += dt * 0.5; if (c.position.x > 220) c.position.x = -220; }
       shoal.forEach(({ x, z, m }, i) => { const a = t * (0.35 + (i % 3) * 0.1) + i; m.position.set(x + Math.cos(a) * 1.1, 0.03, z + Math.sin(a) * 1.1); m.rotation.y = -a + Math.sin(t * 5 + i) * 0.12; });
-      for (const m of rings) {
-        const age = (m.userData.age += dt);
-        m.visible = age < 1.5;
-        m.scale.setScalar((0.15 + age * 0.9) * (m.userData.big ?? 1));
-        m.material.opacity = Math.max(0, 0.6 - age * 0.4);
-      }
+      const box = rippled.value.set(1e4, 1e4, -1e4, -1e4);
+      rings.forEach((o, i) => {
+        const left = Math.max(0, 1 - (o.age += dt) / 2.6), wide = (0.12 + o.age * 0.9) * o.big, reach = wide * 1.12 + 0.25;
+        ripples.value[i].set(o.x, o.z, wide, left * left * Math.min(1, o.age * 9));
+        if (left) box.set(Math.min(box.x, o.x - reach), Math.min(box.y, o.z - reach), Math.max(box.z, o.x + reach), Math.max(box.w, o.z + reach));
+      });
       for (let i = 0; i < count; i++) {
         const j = i * 3;
         motePos[j] += (sway + Math.sin(t * 0.7 + i) * sway * 0.8) * dt;

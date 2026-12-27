@@ -1,3 +1,4 @@
+import { seatOn } from './seats';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Cooking, DISHES, effects, FINE, FISH, Fishing, lengthOf, outlook, pickFish, SKIES, type FishEvent } from './rules';
@@ -270,4 +271,17 @@ test('plants are kept as far to the side as the camera can see', () => {
   assert.ok(halfView(90, 2, 0) > level, 'a wider window sees more');
   assert.ok(halfView(90, 1, 0.5) > level && halfView(90, 1, 0.5) === halfView(90, 1, -0.5), 'looking up or down sees more');
   assert.equal(halfView(90, 1, 1.5), Math.PI, 'straight down sees every way');
+});
+
+test('you sit on the near side of a rock and across a log, facing out', () => {
+  // A box, as two triangles for its top
+  const slab = (w: number, h: number, d: number) => [-w, h, -d, w, h, -d, w, h, d, -w, h, -d, w, h, d, -w, h, d];
+  const at = (wide: number, high: number, deep: number, turn: number, fx: number, fz: number) => seatOn({ x: 5, y: 1, z: 5, turn, size: 1, name: '', pos: slab(wide, high, deep), wide, deep }, fx, fz);
+  const rock = at(0.5, 0.5, 0.5, 0, 5, 9)!;
+  assert.ok(Math.abs(rock.y - 1.5) < 1e-6 && rock.z > 5.1 && rock.z < 5.5 && Math.abs(rock.heading) < 1e-6);
+  // A log turned a quarter runs along z, so from the east you face east, level with where you stand.
+  const log = at(1.5, 0.4, 0.3, Math.PI / 2, 8, 5.5)!;
+  assert.ok(Math.abs(log.heading - Math.PI / 2) < 1e-6 && Math.abs(log.z - 5.5) < 1e-6 && log.x > 5);
+  assert.equal(at(0.5, 1.6, 0.5, 0, 5, 9), null, 'too high to sit on');
+  assert.equal(at(0.5, 0.1, 0.5, 0, 5, 9), null, 'too low to sit on');
 });
